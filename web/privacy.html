@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Photo Triage — privacy policy</title>
+<link rel="icon" type="image/svg+xml" href="./favicon.svg">
+<link rel="stylesheet" href="/src/style.css">
+<style>
+  body{display:block; overflow:auto}
+  .page{max-width:760px; margin:0 auto; padding:24px 20px 60px; color:#c3ccd8; font-size:14px; line-height:1.55}
+  .page h1{font-size:20px; color:var(--ink); margin:0 0 4px}
+  .page h2{font-size:15px; color:var(--ink); margin:24px 0 6px}
+  .page a{color:var(--accent)}
+  .page li{margin:5px 0}
+  code{background:var(--chip); padding:1px 5px; border-radius:4px}
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>Privacy policy</h1>
+  <p class="stat">Photo Triage · last updated 6 December 2026</p>
+
+  <p>Photo Triage is a free, open-source web page that helps you find photos to delete from Google Photos.
+    It has no server: it runs entirely in your browser, and its operator receives none of your data.</p>
+
+  <h2>Your photos</h2>
+  <p>You open a Google Takeout export that you downloaded yourself. The page reads it on your computer to make
+    thumbnails and find duplicates. Your photos and their details (names, dates, locations, Google Photos links)
+    are never uploaded or sent anywhere.</p>
+
+  <h2>Google sign-in (optional)</h2>
+  <p>If you sign in with Google, the page receives your name, email address and profile picture from Google, to
+    show which account you are using and to keep your review separate from other accounts on the same browser.</p>
+  <p>If you click <b>Check my storage</b>, Google asks you to allow the <code>drive.file</code> permission. Photo
+    Triage uses it for one thing only: reading your account's storage usage and limit
+    (<code>drive/v3/about?fields=storageQuota</code>), to show how much space your deletions would free. It does
+    not read, create, change or delete any of your files.</p>
+  <p>Photo Triage's use of information received from Google APIs adheres to the
+    <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener">Google API Services User Data Policy</a>,
+    including the Limited Use requirements. The data is not sold, shared with anyone, used for advertising, or used
+    to train AI models.</p>
+
+  <h2>What is stored, and where</h2>
+  <p>Only in your own browser, on your own computer:</p>
+  <ul>
+    <li>thumbnails and analysis results for your export (IndexedDB), so a return visit opens your review straight away;</li>
+    <li>your marks, export and deletion history, and the last storage reading (local storage);</li>
+    <li>a short-lived Google access token, which expires after one hour.</li>
+  </ul>
+  <p><b>Start over</b> in the app deletes the stored export data; clearing this site's data in your browser removes
+    everything. <b>Sign out</b> revokes the app's access. You can also remove it at any time under
+    <a href="https://myaccount.google.com/connections" target="_blank" rel="noopener">Google Account → Third-party connections</a>.</p>
+
+  <h2>Deleting photos</h2>
+  <p>Google offers no way for apps to delete photos. Photo Triage opens each item you marked on
+    <code>photos.google.com</code> so that you can move it to the Trash yourself, or, if you install the optional
+    Photo Triage Chrome extension, the extension clicks <b>Move to trash</b> for you in a tab you can watch. Items
+    stay restorable in Google Photos Trash for 60 days. The extension only acts on the list the page sends it and
+    sends nothing elsewhere.</p>
+
+  <h2>Hosting</h2>
+  <p>The page is served by GitHub Pages, which, like any web host, may log visitors' IP addresses; see
+    <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement" target="_blank" rel="noopener">GitHub's privacy statement</a>.
+    Photo Triage itself uses no analytics, cookies for tracking, or third-party scripts other than Google's
+    sign-in library.</p>
+
+  <h2>Contact</h2>
+  <p>Questions or concerns: open an issue at
+    <a href="https://github.com/ronaldewatts/google-storage-cleanup/issues" target="_blank" rel="noopener">github.com/ronaldewatts/google-storage-cleanup</a>.</p>
+
+  <p><a href="./">← Back to Photo Triage</a></p>
+</div>
+</body>
+</html>
