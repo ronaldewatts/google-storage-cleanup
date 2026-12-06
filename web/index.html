@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Photo Triage</title>
+<link rel="icon" type="image/svg+xml" href="./favicon.svg">
+<link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+<header>
+  <div class="row">
+    <h1 id="brand"><svg width="22" height="22" viewBox="0 0 64 64" aria-hidden="true"><rect x="4" y="4" width="56" height="56" rx="14" fill="#5b9cff"/><path d="M4 49 L21 31 L32 42 L39 35 L60 52 V46 A14 14 0 0 1 46 60 H18 A14 14 0 0 1 4 46 Z" fill="#05080d" opacity=".55"/><path d="M44 9 C45.2 15.6 48.4 18.8 55 20 C48.4 21.2 45.2 24.4 44 31 C42.8 24.4 39.6 21.2 33 20 C39.6 18.8 42.8 15.6 44 9 Z" fill="#ffffff"/><circle cx="25" cy="16" r="2.4" fill="#ffffff" opacity=".85"/></svg>Photo Triage</h1>
+    <span class="stat" id="summary">Reads your Google Takeout zips in this browser tab. Nothing is uploaded.</span>
+    <span class="spacer"></span>
+    <span id="reviewActions" class="row" hidden>
+      <button class="act" id="autoDupes" hidden>Keep largest in every group</button>
+      <button class="act" id="clearAll">Clear marks</button>
+      <button class="act" id="exportNew" hidden>Export new only</button>
+      <button class="act" id="export" title="Download the marked items as a text list">Export list</button>
+      <button class="act primary" id="delBtn">Delete in Google Photos</button>
+      <button class="act" id="startOver" title="Forget this archive and open a different one">Start over</button>
+    </span>
+    <a class="act" id="extLink" href="./extension.html" target="_blank" title="Optional Chrome extension that deletes your marked photos for you">Get the extension</a>
+    <span id="auth">
+      <span id="gsi"></span>
+      <span id="who" class="row" hidden>
+        <img id="avatar" alt="" referrerpolicy="no-referrer">
+        <span class="stat" id="whoName"></span>
+        <button class="act" id="quotaBtn">Check my storage</button>
+        <button class="act" id="signOut">Sign out</button>
+      </span>
+    </span>
+  </div>
+  <div id="reviewControls" hidden>
+    <div class="row" id="filters" style="margin-top:9px"></div>
+    <div class="row" style="margin-top:8px">
+      <label class="chip on" id="onlyCountsWrap" style="cursor:pointer">
+        <input type="checkbox" id="onlyCounts" checked style="vertical-align:-1px;margin-right:6px">
+        Only show photos that actually free space
+      </label>
+      <span class="stat">Pre-June-2021 photos are already free — deleting them reclaims nothing.</span>
+      <span class="spacer"></span>
+      <span class="lbl">Year</span><select id="year"></select>
+      <span class="lbl">Month</span><select id="month"></select>
+      <span class="lbl">Sort</span><select id="sort"></select>
+    </div>
+    <div class="hint" id="hint"></div>
+  </div>
+</header>
+
+<main>
+  <section id="intro">
+    <div class="hint" id="resume" hidden></div>
+    <div class="hint">
+      <b>Step 1 — export your Google Photos with Takeout.</b> Google offers no API for exporting
+      Google Photos, so this one step is manual. Your photos go from Google to <i>your</i> computer;
+      this page reads them from there and never uploads anything.
+    </div>
+    <div class="row" style="margin-top:12px" id="acctRow">
+      <span class="lbl">Account email (optional, opens Takeout for the right account)</span>
+      <input id="acct" type="email" placeholder="you@gmail.com">
+    </div>
+    <ol>
+      <li>Open <a id="takeoutLink" href="https://takeout.google.com/settings/takeout/custom/photos" target="_blank" rel="noopener">Google Takeout — Google Photos</a>.
+        Make sure <b>only Google Photos</b> is ticked (<i>Deselect all</i>, then tick Google Photos).</li>
+      <li>Leave “All photo albums included” as it is and click <b>Next step</b>.</li>
+      <li>Choose <b>Export once</b>, file type <b>.zip</b>, size <b>50 GB</b> (fewer parts is easier), then <b>Create export</b>.</li>
+      <li>Wait for Google's email — hours or days for a large library. Check <a id="manageLink" href="https://takeout.google.com/manage" target="_blank" rel="noopener">your export status</a> any time.</li>
+      <li>Download the zip(s) <b>promptly</b> — the links expire after 7 days. Keep them; don't unzip them.</li>
+    </ol>
+    <h2>Step 2 — open the archive</h2>
+    <p class="stat" id="extIntro" style="margin:0 0 4px">Deleting hundreds of photos? The optional
+      <a href="./extension.html" target="_blank">Photo Triage Chrome extension</a> moves them to Google Photos Trash for you.</p>
+    <div id="drop">
+      <b>Drop Takeout .zip files here</b>, or <label>choose files<input id="file" type="file" accept=".zip" multiple hidden></label>
+      <div class="stat" style="margin-top:6px">Multi-part exports: select all parts at once. Every photo is decoded once to find duplicates and
+        score blur / darkness, and every video is opened once for a preview frame — a large library takes a while.</div>
+    </div>
+    <div id="progress" hidden>
+      <div class="stat" id="progressText"></div>
+      <div class="bar"><i id="progressBar"></i></div>
+    </div>
+  </section>
+  <div id="grid"></div>
+  <div id="groups"></div>
+  <div id="sentinel"></div>
+  <div class="empty" id="empty" hidden>Nothing matches this filter.</div>
+</main>
+
+<footer id="footer" hidden>
+  <span class="stat"><b id="markCount">0</b> marked · <b id="markSize">0 KB</b> reclaimable
+    <span id="wasted" style="color:var(--warn)"></span>
+    <span id="expState" style="color:#c9e07a; margin-left:6px"></span>
+    <span id="delState" style="color:var(--keep); margin-left:6px"></span></span>
+  <span class="stat" id="projection" style="color:#9ec5ff"></span>
+  <span class="spacer"></span>
+  <span class="stat"><kbd>click</kbd> toggle · <kbd>⤢</kbd> full size · <kbd>←</kbd><kbd>→</kbd> browse · saved automatically</span>
+</footer>
+
+<div id="lb">
+  <div id="lbbar">
+    <b id="lbname">—</b>
+    <span id="lbmeta"></span>
+    <span class="spacer"></span>
+    <span class="stat">click photo to zoom 1:1</span>
+    <button class="act" id="lbmark">Mark for deletion</button>
+    <button class="act" id="lbclose">Close (Esc)</button>
+  </div>
+  <div id="lbstage">
+    <div class="nav" id="lbprev">‹</div>
+    <img id="lbimg" alt="">
+    <video id="lbvid" controls playsinline hidden></video>
+    <div id="lbwait" hidden>decoding…</div>
+    <div class="nav" id="lbnext">›</div>
+  </div>
+</div>
+<div id="del">
+  <div id="delHead">
+    <b>Delete in Google Photos</b>
+    <span class="stat" id="delProgress"></span>
+    <span class="spacer"></span>
+    <a class="act" id="extGet" href="./extension.html" target="_blank" title="Optional: let a Chrome extension do the clicking">Delete automatically…</a>
+    <button class="act" id="extTest" hidden title="Opens the first 3 items and checks the delete button is there. Deletes nothing.">Test on 3</button>
+    <button class="act primary" id="extRun" hidden></button>
+    <button class="act" id="extStop" hidden>Stop</button>
+    <span class="stat" id="extStatus"></span>
+    <label class="stat"><input type="checkbox" id="delAuto" checked> Open the next one automatically</label>
+    <label class="stat"><input type="checkbox" id="delFree"> Include items that free nothing</label>
+    <button class="act" id="delClose">Close (Esc)</button>
+  </div>
+  <div class="bar" style="margin:0 16px"><i id="delBar"></i></div>
+  <div id="delBody">
+    <div id="delMain">
+      <div class="hint" id="delNoLinks" hidden>
+        <b>This review was built before links to Google Photos were read.</b> Each Takeout file records
+        its photo's own page in Google Photos; reading them takes a few seconds.
+        <button class="act primary" id="delRead" style="margin-left:8px">Read links from the Takeout zip</button>
+      </div>
+      <div class="hint">
+        Google lets no app delete photos for you, so this opens each one in Google Photos for you to delete — largest first.
+        <ol>
+          <li><kbd>Enter</kbd> opens the item in a Google Photos window beside this one.</li>
+          <li>There, click the trash icon (<b>Move to trash</b>, top right) and confirm.</li>
+          <li>Come back here and press <kbd>D</kbd>. The next item opens straight away.</li>
+        </ol>
+        <kbd>S</kbd> skip · <kbd>K</kbd> keep (unmark) · <kbd>U</kbd> undo · <kbd>↑</kbd><kbd>↓</kbd> move.
+        Deleted items stay in Google Photos Trash for 60 days and free space only once it is emptied.
+      </div>
+      <div id="delCard">
+        <img id="delThumb" alt="">
+        <div>
+          <div class="stat" id="delPos"></div>
+          <div id="delName"></div>
+          <div class="stat" id="delMeta"></div>
+          <div class="row" style="margin-top:14px">
+            <button class="act primary" id="delOpen">Open in Google Photos ↗</button>
+            <button class="act" id="delDone">Deleted ✓ <kbd>D</kbd></button>
+            <button class="act" id="delUndo" hidden>Not deleted <kbd>U</kbd></button>
+            <button class="act" id="delSkip">Skip <kbd>S</kbd></button>
+            <button class="act" id="delKeep">Keep it <kbd>K</kbd></button>
+          </div>
+          <div id="delNote"></div>
+        </div>
+      </div>
+      <div class="empty" id="delEmpty" hidden>Nothing is marked. Mark photos in the review first.</div>
+    </div>
+    <div id="delList"></div>
+  </div>
+</div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

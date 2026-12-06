@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Photo Triage — deleter extension</title>
+<link rel="icon" type="image/svg+xml" href="./favicon.svg">
+<link rel="stylesheet" href="/src/style.css">
+<style>
+  body{display:block; overflow:auto}
+  .page{max-width:760px; margin:0 auto; padding:24px 20px 60px; color:#c3ccd8; font-size:14px}
+  .page h1{font-size:20px; color:var(--ink); margin:0 0 6px}
+  .page h2{font-size:15px; color:var(--ink); margin:24px 0 6px}
+  .page a{color:var(--accent)}
+  .page li{margin:6px 0}
+  code{background:var(--chip); padding:1px 5px; border-radius:4px}
+  #status{margin-top:14px}
+  a.act.primary{display:inline-block; background:var(--accent); border-color:var(--accent); color:#05080d; font-weight:650; text-decoration:none; padding:9px 16px}
+  #steps.next li{color:var(--ink)}
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>Delete automatically with the Photo Triage extension</h1>
+  <p>Google has no API that lets an app delete your photos. Without the extension, Photo Triage opens each
+    marked item in Google Photos and you click <b>Move to trash</b> yourself. That is fine for a few dozen
+    items. For hundreds, this optional Chrome extension does the clicking for you, in a tab you can watch.</p>
+
+  <div class="hint" id="status">Checking whether the extension is installed…</div>
+
+  <h2>What it does, and what it can't do</h2>
+  <ul>
+    <li>It acts only on the list Photo Triage sends it, only on <code>photos.google.com/photo/…</code> links
+      taken from your own Takeout, and only one item at a time, largest first.</li>
+    <li>For each item it opens the item's page, clicks <b>Move to trash</b> and confirms. That is the same as
+      doing it by hand: items go to <b>Google Photos Trash</b> and can be restored for 60 days.</li>
+    <li>It never empties the Trash, never reads or uploads your photos, and has no server. Its only
+      site access is <code>photos.google.com</code>.</li>
+    <li>It stops on its own after 3 failures in a row, for example when you're signed into a different
+      Google account, or Google changes its page. You can stop it at any time.</li>
+    <li>Use <b>Test on 3</b> first: it opens 3 items and checks the button is there, without deleting anything.</li>
+  </ul>
+
+  <div id="download">
+  <h2>Install (Chrome, Edge, Brave)</h2>
+  <p><a class="act primary" id="zip" href="./photo-triage-deleter.zip" download>Download the extension (.zip)</a></p>
+  <ol id="steps">
+    <li>Unzip <code>photo-triage-deleter.zip</code> (double-click it in Downloads) and keep the folder somewhere permanent: Chrome runs it from there.</li>
+    <li>Open <code>chrome://extensions</code> (type it into the address bar) and turn on <b>Developer mode</b>, top right.</li>
+    <li>Click <b>Load unpacked</b> and choose the unzipped folder.</li>
+    <li>A tab opens here confirming it's installed. Reload Photo Triage and its delete screen shows <b>Delete N automatically</b>.</li>
+  </ol>
+  </div>
+  <p class="stat">Developer mode is needed because the extension isn't in the Chrome Web Store yet. The code is short
+    and readable: <code>background.js</code> in the zip is all of it.</p>
+
+  <p><a href="./">← Back to Photo Triage</a></p>
+</div>
+<script type="module">
+  // A page can't see a download finish or a folder being unzipped. What it can
+  // see is the installed extension (it answers a ping), and the extension opens
+  // this page with ?installed=1 the moment Chrome installs it.
+  const id = import.meta.env.VITE_EXTENSION_ID || "eondgmohlephehgbkablkpmlncngmpha";
+  const el = document.getElementById("status");
+  const rt = window.chrome?.runtime;
+  const justInstalled = new URLSearchParams(location.search).has("installed");
+  const show = (html, ok) => { el.innerHTML = html; el.style.borderLeftColor = ok ? "var(--keep)" : ""; };
+  const missing = () => show(`<b>Not installed yet.</b> Download it below, then follow the steps.`);
+  function ping() {
+    if (!rt?.sendMessage) return missing();
+    try {
+      rt.sendMessage(id, { type: "ping" }, r => {
+        void rt.lastError;
+        if (!r?.ok) return missing();
+        show(justInstalled
+          ? `<b>✓ Installed — you're all set (version ${r.version}).</b> Go back to Photo Triage and reload it; its delete screen now shows <b>Delete automatically</b>. You can close this tab.`
+          : `<b>✓ Installed (version ${r.version}).</b> Photo Triage's delete screen shows <b>Delete automatically</b> (reload it if it was already open).`, true);
+        document.getElementById("download").hidden = true;
+      });
+    } catch { missing(); }
+  }
+  ping();
+  document.getElementById("zip").addEventListener("click", () => {
+    show(`<b>Downloading…</b> Next: unzip it, open <code>chrome://extensions</code>, turn on Developer mode and click
+      <b>Load unpacked</b>. When Chrome installs it, a tab opens here to confirm.`);
+    document.getElementById("steps").classList.add("next");
+  });
+</script>
+</body>
+</html>

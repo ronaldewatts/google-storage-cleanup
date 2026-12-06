@@ -1,0 +1,81 @@
+# CLAUDE.md
+
+Guidance for Claude Code when working in this repository.
+
+## What this is
+
+Photo Triage: a static, client-only web app (GitHub Pages) for cleaning up Google
+Photos, plus an optional Chrome extension that performs the deletions. There is
+no server and no backend storage; everything happens in the user's browser.
+
+- `web/` — the app (Vite + TypeScript, no framework). Two pages: `index.html`
+  (the app) and `extension.html` (the extension's install page).
+- `extension/` — the deleter extension (Manifest V3, plain JS, no build step).
+- `.github/workflows/pages.yml` — builds `web/` and deploys to Pages.
+
+## Commands
+
+```bash
+cd web
+npm install
+npm run dev        # http://localhost:5173
+npm run build      # packages the extension zip, type-checks, bundles to web/dist
+npx tsc --noEmit   # type-check only
+npm run ext:zip    # just rebuild web/public/photo-triage-deleter.zip
+```
+
+There are no automated tests; verify in the browser (the dev server serves
+`web/public/`, so a test zip can be fetched from there and fed to `#file`).
+
+## Hard constraints (from Google, not choices)
+
+- **No export API**: the library comes from a manual Google Takeout export.
+  The Data Portability API has no Photos scope that fits; the Photos Library API
+  only reaches media the app itself uploaded.
+- **No delete API**: deletion happens on photos.google.com — by the user via the
+  checklist, or by the extension clicking "Move to trash".
+- **Quota**: items taken before 2021-06-01 under "High quality" are quota-free;
+  deleting them frees nothing (`FREE_BEFORE` in `main.ts`).
+- **Scopes**: sign-in uses Google Identity Services; storage reads use only the
+  non-sensitive `drive.file` scope (`drive/v3/about?fields=storageQuota`).
+
+## Architecture (web/src)
+
+- `takeout.ts` — reads only the zips' central directories (zip.js, lazy).
+  A photo's identity is `key = crc32:size`; later files with the same key are
+  Takeout's per-album copies (`artifact`) and are never analysed or deleted.
+  JSON sidecars give `photoTakenTime` and `url` (the item's own Google Photos
+  page). Sidecar matching handles `.supplemental-metadata`, truncated names,
+  `name.ext.supplemental-metadata(N).json` → `name(N).ext`, `-edited` copies and
+  Live Photo `.MP4` parts (matched by stem).
+- `analysis.ts` — thumbnail, dhash, 64×64 grey map, blur/mean/std per image;
+  video poster frame + duration (one video at a time). HEIC via `heic.ts`
+  (libheif wasm in a worker pool).
+- `dedup.ts` — dhash LSH + Hamming ≤ 4 + union-find, then a worst-tile split.
+- `cache.ts` — IndexedDB `photo-triage`: `session` (photo list, file handles)
+  and `analysis` (per-photo records keyed `archiveId#key`).
+- `auth.ts` — GIS sign-in that persists (auto_select/FedCM), token client for
+  the quota call; per-account values in localStorage.
+- `main.ts` — review UI, marks/export/deleted state (localStorage, per account,
+  by photo key), delete checklist, extension bridge.
+
+Files that are parts of one Google Photos item (an edit and its original, a Live
+Photo's still and clip) share a `url`; `showReview` merges them into one entry
+so one can never be offered as a "duplicate" of the other.
+
+## The extension
+
+- Its ID is pinned by the public `key` in `manifest.json`; the private key
+  (`*.pem`) stays local and is git-ignored. The app's `EXT_ID` must match.
+- `externally_connectable` lists the origins allowed to talk to it; packaging
+  (`web/scripts/ext-zip.sh`, `APP_URL`) adds the deployed origin and sets
+  `homepage_url`, which the extension opens after install.
+- `trashHere` must stay self-contained (it is serialised into the page) and must
+  refuse to act when the page is not the requested item.
+
+## Conventions
+
+- Never commit personal data: no real email addresses, names, client IDs,
+  Takeout contents or tokens. Examples use placeholders (`you@gmail.com`).
+- The repo uses SHA-256 object format; clone/init accordingly.
+- Comments explain *why* (Google's limits, Takeout quirks); keep them current.

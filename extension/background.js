@@ -1,0 +1,121 @@
+// Photo Triage deleter.
+//
+// Google offers no API to delete photos, so this does what a person would:
+// opens each item's own page on photos.google.com in one tab, clicks
+// "Move to trash" and confirms. Items go to Google Photos Trash, where they
+// stay restorable for 60 days.
+//
+// It only acts on lists sent by the Photo Triage page (externally_connectable
+// in the manifest limits who can connect), only on photos.google.com item
+// links, one item at a time, and stops when asked or when the page goes away.
+
+const LINK = /^https:\/\/photos\.google\.com\/(?:u\/\d+\/)?photo\/([A-Za-z0-9_-]+)(?:\?[^#]*)?$/;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// Right after installing, open Photo Triage's extension page so the person
+// sees it worked: web pages can't tell when a file was downloaded or unzipped,
+// but this tab can confirm the install. homepage_url is set when packaging.
+chrome.runtime.onInstalled.addListener(({ reason }) => {
+  if (reason !== "install") return;
+  const home = chrome.runtime.getManifest().homepage_url;
+  if (home) chrome.tabs.create({ url: new URL("extension.html?installed=1", home).href });
+});
+
+chrome.runtime.onMessageExternal.addListener((msg, _sender, reply) => {
+  if (msg?.type === "ping") reply({ ok: true, version: chrome.runtime.getManifest().version });
+});
+
+chrome.runtime.onConnectExternal.addListener(port => {
+  let stop = false, tabId = null;
+  port.onDisconnect.addListener(() => { stop = true; });
+  port.onMessage.addListener(async msg => {
+    if (msg?.type === "stop") { stop = true; return; }
+    if (msg?.type !== "run" || !Array.isArray(msg.items)) return;
+    const dryRun = !!msg.dryRun;
+    const items = msg.items.filter(i => typeof i?.url === "string" && LINK.test(i.url));
+    const send = m => { try { port.postMessage(m); } catch { stop = true; } };
+    send({ type: "start", total: items.length, rejected: msg.items.length - items.length });
+
+    try {
+      const tab = await chrome.tabs.create({ url: "about:blank", active: true });
+      tabId = tab.id;
+      for (const it of items) {
+        if (stop) break;
+        send({ type: "item", key: it.key, status: "working" });
+        let result;
+        try {
+          await load(tabId, it.url);
+          const [{ result: r }] = await chrome.scripting.executeScript({
+            target: { tabId }, func: trashHere, args: [LINK.exec(it.url)[1], dryRun],
+          });
+          result = r;
+        } catch (e) {
+          result = { status: "failed", reason: String(e?.message ?? e) };
+        }
+        send({ type: "item", key: it.key, ...result });
+        // A person-like pace; also gives Google's page time to settle.
+        await sleep(600);
+      }
+    } finally {
+      send({ type: "done", stopped: stop });
+      if (tabId != null) chrome.tabs.remove(tabId).catch(() => {});
+    }
+  });
+});
+
+/** Navigate the tab and wait until the page has loaded. */
+function load(tabId, url) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { done(); reject(new Error("page load timed out")); }, 30000);
+    const onUpdated = (id, info) => { if (id === tabId && info.status === "complete") { done(); resolve(); } };
+    const onRemoved = id => { if (id === tabId) { done(); reject(new Error("tab was closed")); } };
+    const done = () => {
+      clearTimeout(timer);
+      chrome.tabs.onUpdated.removeListener(onUpdated);
+      chrome.tabs.onRemoved.removeListener(onRemoved);
+    };
+    chrome.tabs.onUpdated.addListener(onUpdated);
+    chrome.tabs.onRemoved.addListener(onRemoved);
+    chrome.tabs.update(tabId, { url }).catch(e => { done(); reject(e); });
+  });
+}
+
+/**
+ * Runs inside the photos.google.com tab. Must be self-contained (it is
+ * serialised into the page). Returns { status, reason? }.
+ */
+async function trashHere(id, dryRun) {
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const visible = el => !!el && el.offsetParent !== null;
+  async function waitFor(fn, ms) {
+    for (const end = Date.now() + ms; Date.now() < end; await sleep(150)) {
+      const v = fn(); if (v) return v;
+    }
+    return null;
+  }
+  // Never act on a different item than the one asked for (Google redirects
+  // a missing or deleted item's link elsewhere).
+  if (!location.pathname.endsWith(`/photo/${id}`))
+    return { status: "missing", reason: "link no longer opens this item — already deleted?" };
+
+  const trashBtn = await waitFor(() => [...document.querySelectorAll('button[aria-label="Move to trash"]')].find(visible), 12000);
+  if (!trashBtn) return { status: "failed", reason: "no Move to trash button (signed into the right account?)" };
+  if (dryRun) return { status: "checked" };
+
+  trashBtn.click();
+  const confirm = await waitFor(() => {
+    for (const d of document.querySelectorAll('[role="dialog"], [role="alertdialog"]')) {
+      if (!visible(d)) continue;
+      const b = [...d.querySelectorAll("button")].find(b => /move to trash/i.test(b.textContent || ""));
+      if (b) return b;
+    }
+    return null;
+  }, 6000);
+  if (!confirm) return { status: "failed", reason: "no confirmation dialog appeared" };
+  confirm.click();
+
+  // Success is the item page going away (Google moves on to the next item or
+  // back to the library) or the trash button disappearing.
+  const gone = await waitFor(() => !location.pathname.endsWith(`/photo/${id}`) || !visible(trashBtn), 10000);
+  return gone ? { status: "deleted" } : { status: "failed", reason: "page did not confirm the move to trash" };
+}

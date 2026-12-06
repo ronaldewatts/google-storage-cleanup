@@ -1,0 +1,15 @@
+# Never commit: personal data and secrets
+# Google Takeout zips (your photos)
+takeout/
+# Extension signing key (pins the extension ID)
+*.pem
+.env.local
+
+# Build output and dependencies
+node_modules/
+web/dist/
+web/public/photo-triage-deleter.zip
+
+# Local tooling
+.claude/
+.DS_Store

@@ -1,0 +1,20 @@
+{
+  "name": "photo-triage-web",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "bash scripts/ext-zip.sh && tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "ext:zip": "bash scripts/ext-zip.sh"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1"
+  },
+  "dependencies": {
+    "@zip.js/zip.js": "^2.25.1",
+    "libheif-js": "^1.23.5"
+  }
+}

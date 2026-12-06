@@ -1,0 +1,102 @@
+// Everything needed to reopen the review UI without the zip lives here, in the
+// browser's own IndexedDB: the photo list (from the zip's directory + sidecar
+// dates) and one record per analysed photo (thumbnail, scores, signature).
+// The zip itself is only needed again for full-size views; in Chromium its file
+// handles are stored too, so it can be reopened without picking it again.
+
+export interface PhotoMeta {
+  key: string; path: string; name: string; album: string; year: string;
+  size: number; crc: number; ts?: number; artifact: boolean; zipName: string; video?: boolean;
+  url?: string;
+}
+export interface Session {
+  archiveId: string;
+  files: { name: string; size: number; lastModified: number }[];
+  handles?: any[];            // FileSystemFileHandle[] where supported
+  photos: PhotoMeta[];
+  analysed: boolean;          // true once every photo has a record
+  savedAt: number;
+}
+export interface Record_ {
+  w: number; h: number; blur: number; mean: number; std: number; screenshot: boolean;
+  hash: Uint8Array; grey: Uint8Array; thumb: Blob;
+  video?: boolean; duration?: number;
+}
+
+const DB = "photo-triage", VER = 1;
+let dbp: Promise<IDBDatabase> | null = null;
+function db(): Promise<IDBDatabase> {
+  return dbp ??= new Promise((res, rej) => {
+    const r = indexedDB.open(DB, VER);
+    r.onupgradeneeded = () => {
+      r.result.createObjectStore("session");
+      r.result.createObjectStore("analysis");
+    };
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+const req = <T>(r: IDBRequest<T>) => new Promise<T>((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+async function store(name: string, mode: IDBTransactionMode = "readonly") {
+  return (await db()).transaction(name, mode).objectStore(name);
+}
+
+export const archiveIdOf = (files: File[]) =>
+  files.map(f => `${f.name}:${f.size}:${f.lastModified}`).sort().join("|");
+
+export async function getSession(): Promise<Session | undefined> {
+  return req((await store("session")).get("current"));
+}
+export async function putSession(s: Session) {
+  await req((await store("session", "readwrite")).put(s, "current"));
+}
+
+const akey = (archiveId: string, photoKey: string) => `${archiveId}#${photoKey}`;
+export async function getRecord(archiveId: string, photoKey: string): Promise<Record_ | undefined> {
+  return req((await store("analysis")).get(akey(archiveId, photoKey)));
+}
+export async function putRecord(archiveId: string, photoKey: string, r: Record_) {
+  await req((await store("analysis", "readwrite")).put(r, akey(archiveId, photoKey)));
+}
+/** All records for one archive, keyed by photo key. */
+export async function allRecords(archiveId: string): Promise<Map<string, Record_>> {
+  const s = await store("analysis");
+  const range = IDBKeyRange.bound(`${archiveId}#`, `${archiveId}#￿`);
+  const [keys, vals] = await Promise.all([req(s.getAllKeys(range)), req(s.getAll(range))]);
+  return new Map(keys.map((k, i) => [String(k).slice(archiveId.length + 1), vals[i]]));
+}
+
+/** Forget the archive: session plus every analysis record. Marks are separate and kept. */
+export async function clearAll() {
+  const d = await db();
+  const t = d.transaction(["session", "analysis"], "readwrite");
+  t.objectStore("session").clear();
+  t.objectStore("analysis").clear();
+  await new Promise<void>((res, rej) => { t.oncomplete = () => res(); t.onerror = () => rej(t.error); });
+}
+
+/** Ask the browser not to evict our storage under disk pressure. */
+export const persist = () => navigator.storage?.persist?.().catch(() => false);
+
+// ---- file handles (Chromium File System Access API) -------------------------
+export const canPickHandles = () => typeof (window as any).showOpenFilePicker === "function";
+
+export async function pickWithHandles(): Promise<{ files: File[]; handles: any[] } | null> {
+  try {
+    const handles = await (window as any).showOpenFilePicker({
+      multiple: true, types: [{ description: "Takeout zip", accept: { "application/zip": [".zip"] } }],
+    });
+    return { files: await Promise.all(handles.map((h: any) => h.getFile())), handles };
+  } catch { return null; }           // user cancelled
+}
+
+/** Reopen stored handles; must be called from a click if permission needs re-granting. */
+export async function reopen(s: Session): Promise<File[] | null> {
+  if (!s.handles?.length) return null;
+  for (const h of s.handles) {
+    if ((await h.queryPermission?.({ mode: "read" })) === "granted") continue;
+    if ((await h.requestPermission?.({ mode: "read" })) !== "granted") return null;
+  }
+  const files: File[] = await Promise.all(s.handles.map(h => h.getFile()));
+  return archiveIdOf(files) === s.archiveId ? files : null;   // the zip changed on disk
+}
