@@ -17,6 +17,7 @@
   #status{margin-top:14px}
   a.act.primary{display:inline-block; background:var(--accent); border-color:var(--accent); color:#05080d; font-weight:650; text-decoration:none; padding:9px 16px}
   #steps.next li{color:var(--ink)}
+  button.copy{padding:2px 9px; font-size:12px; margin-left:4px}
 </style>
 </head>
 <body>
@@ -46,7 +47,10 @@
   <p><a class="act primary" id="zip" href="./photo-triage-deleter.zip" download>Download the extension (.zip)</a></p>
   <ol id="steps">
     <li>Unzip <code>photo-triage-deleter.zip</code> (double-click it in Downloads) and keep the folder somewhere permanent: Chrome runs it from there.</li>
-    <li>Open <code>chrome://extensions</code> (type it into the address bar) and turn on <b>Developer mode</b>, top right.</li>
+    <li>Open a new tab and paste <code>chrome://extensions</code> into the address bar
+      <button class="act copy" data-copy="chrome://extensions" type="button">Copy</button>,
+      then turn on <b>Developer mode</b>, top right.
+      <span class="stat">(Chrome doesn't let web pages link to its settings pages, so it can't open from a link.)</span></li>
     <li>Click <b>Load unpacked</b> and choose the unzipped folder.</li>
     <li>A tab opens here confirming it's installed. Reload Photo Triage and its delete screen shows <b>Delete N automatically</b>.</li>
   </ol>
@@ -80,8 +84,21 @@
     } catch { missing(); }
   }
   ping();
+  document.addEventListener("click", async e => {
+    const b = e.target.closest("[data-copy]"); if (!b) return;
+    let ok = false;
+    try { await navigator.clipboard.writeText(b.dataset.copy); ok = true; } catch {
+      // Older or locked-down browsers: copy through a hidden text field.
+      const t = Object.assign(document.createElement("textarea"), { value: b.dataset.copy });
+      t.style.position = "fixed"; t.style.opacity = "0"; document.body.append(t); t.select();
+      try { ok = document.execCommand("copy"); } catch {}
+      t.remove();
+    }
+    b.textContent = ok ? "Copied ✓" : "Select and copy it";
+    setTimeout(() => { b.textContent = "Copy"; }, 2000);
+  });
   document.getElementById("zip").addEventListener("click", () => {
-    show(`<b>Downloading…</b> Next: unzip it, open <code>chrome://extensions</code>, turn on Developer mode and click
+    show(`<b>Downloading…</b> Next: unzip it, open <code>chrome://extensions</code> in a new tab <button class="act copy" data-copy="chrome://extensions" type="button">Copy</button>, turn on Developer mode and click
       <b>Load unpacked</b>. When Chrome installs it, a tab opens here to confirm.`);
     document.getElementById("steps").classList.add("next");
   });
