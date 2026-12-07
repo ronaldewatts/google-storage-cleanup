@@ -3,7 +3,7 @@
 // Google offers no API to delete photos, so this does what a person would:
 // opens each item's own page on photos.google.com in one tab, clicks
 // "Move to trash" and confirms. Items go to Google Photos Trash, where they
-// stay restorable for 60 days.
+// stay restorable for 30 days (Google shortened Trash from 60 days).
 //
 // It only acts on lists sent by the Photo Triage page (externally_connectable
 // in the manifest limits who can connect), only on photos.google.com item
@@ -127,18 +127,39 @@ async function trashHere(id, dryRun) {
   // dialogs first, then anywhere on the page, never the toolbar button itself.
   const label = b => `${b.textContent || ""} ${b.getAttribute("aria-label") || ""}`;
   const isConfirm = b => b !== trashBtn && visible(b) && /move to (trash|bin)/i.test(label(b));
-  const confirm = await waitFor(() => {
-    for (const d of document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"]')) {
+  const dialogs = () => [...document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"]')].filter(visible);
+  // Gone = Google moved on from the item, or removed its button. Not merely
+  // hidden: the viewer hides its toolbar when the mouse is idle.
+  const left = () => !location.pathname.endsWith(`/photo/${id}`) || !trashBtn.isConnected;
+  // Google may first show a one-time notice about Trash retention ("You now have
+  // 30 days to restore items in trash", Cancel / "Got it, continue"). The user
+  // chose to have the extension accept it. Afterwards Google may show the usual
+  // confirm, trash the item directly, or need the trash button pressed again.
+  let noticeAt = 0, repressed = false;
+  const next = await waitFor(() => {
+    for (const d of dialogs()) {
       const b = [...d.querySelectorAll('button, [role="button"]')].find(isConfirm);
       if (b) return b;
     }
+    if (left()) return "gone";
+    if (!noticeAt) for (const d of dialogs()) {
+      if (!/trash|bin/i.test(d.innerText || "")) continue;
+      const ok = [...d.querySelectorAll('button, [role="button"]')]
+        .find(b => visible(b) && /got it|continue/i.test(label(b)) && !/cancel/i.test(label(b)));
+      if (ok) { ok.click(); noticeAt = Date.now(); return null; }
+    }
+    if (noticeAt && !repressed && Date.now() - noticeAt > 2500 && !dialogs().length && trashBtn.isConnected) {
+      repressed = true; trashBtn.click();
+    }
     return [...document.querySelectorAll('button, [role="button"]')].find(isConfirm) || null;
-  }, 8000);
-  if (!confirm) return { status: "failed", reason: "no confirmation dialog appeared" };
-  confirm.click();
+  }, 15000);
+  if (!next) return { status: "failed", reason: noticeAt
+    ? "accepted Google's Trash notice, but no confirmation followed"
+    : "no confirmation dialog appeared" };
+  if (next !== "gone") next.click();
 
   // Success is the item page going away (Google moves on to the next item or
   // back to the library) or the trash button disappearing.
-  const gone = await waitFor(() => !location.pathname.endsWith(`/photo/${id}`) || !visible(trashBtn), 10000);
+  const gone = next === "gone" || await waitFor(left, 10000);
   return gone ? { status: "deleted" } : { status: "failed", reason: "page did not confirm the move to trash" };
 }

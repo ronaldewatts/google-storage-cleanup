@@ -109,7 +109,7 @@
         </div>
       </div>
 
-      <p class="stat" style="margin-top:28px">Your photos never leave this computer. Deleted items always go to Google Photos Trash, restorable for 60 days.</p>
+      <p class="stat" style="margin-top:28px">Your photos never leave this computer. Deleted items always go to Google Photos Trash, restorable for 30 days.</p>
     </div>
   </section>
 
@@ -145,7 +145,7 @@
       <a class="back" id="delBack" href="#/review/dupe">‹ Back to review <span class="stat">— your queue is saved</span></a>
       <h1 id="delTitle">Delete from Google Photos</h1>
       <p class="lead">Google doesn't let apps delete photos, so each item is moved to Trash on photos.google.com.
-        Everything stays restorable in Google Photos Trash for 60 days, and frees space once the Trash is emptied.</p>
+        Everything stays restorable in Google Photos Trash for 30 days, and frees space once the Trash is emptied.</p>
       <p class="status ok" id="delAllDone" hidden></p>
       <div class="hint" id="delNoLinks" hidden>
         <b>This review was built before links to Google Photos were read.</b> Each Takeout file records its photo's own
@@ -285,5 +285,16 @@
   <p class="stat vkeys center">← → next copy · <kbd>K</kbd> keep · <kbd>D</kbd> delete · <kbd>[</kbd> <kbd>]</kbd> groups · Esc or the browser's Back returns</p>
 </div>
 <script type="module" src="/src/main.ts"></script>
+<!-- In-app confirm/notice; the browser's own confirm()/alert() are not used. -->
+<dialog id="modal" aria-labelledby="mTitle">
+  <form method="dialog">
+    <h2 id="mTitle"></h2>
+    <p id="mBody"></p>
+    <div class="mact">
+      <button class="btn" value="cancel" id="mCancel">Cancel</button>
+      <button class="btn primary" value="ok" id="mOk">OK</button>
+    </div>
+  </form>
+</dialog>
 </body>
 </html>

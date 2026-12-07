@@ -21,6 +21,30 @@ interface Group { id: number; items: Item[]; waste: number; ts: number; big: num
 interface Quota { email: string; used: number; limit: number }
 
 const $ = (id: string) => document.getElementById(id) as any;
+
+// ---- in-app modal (instead of the browser's confirm/alert) ----------------------
+interface Ask { title: string; body?: string; ok?: string; cancel?: string | null; danger?: boolean }
+function ask(o: Ask): Promise<boolean> {
+  const d = $("modal") as HTMLDialogElement;
+  if (d.open) d.close("");
+  $("mTitle").textContent = o.title;
+  $("mBody").textContent = o.body ?? ""; $("mBody").hidden = !o.body;
+  $("mOk").textContent = o.ok ?? "OK";
+  $("mOk").className = "btn " + (o.danger ? "dangerfill" : "primary");
+  $("mCancel").hidden = o.cancel === null; $("mCancel").textContent = o.cancel ?? "Cancel";
+  d.returnValue = "";
+  d.showModal();
+  (o.danger ? $("mCancel") : $("mOk")).focus();   // a risky choice is never the default
+  return new Promise(res => d.addEventListener("close", () => res(d.returnValue === "ok"), { once: true }));
+}
+const tell = (title: string, body?: string) => ask({ title, body, cancel: null }).then(() => {});
+const modalOpen = () => ($("modal") as HTMLDialogElement | null)?.open ?? false;
+// A click on the backdrop (outside the box, not just on its padding) cancels.
+$("modal").addEventListener("click", (e: MouseEvent) => {
+  if (e.target !== $("modal")) return;             // a button inside (incl. keyboard Enter, which has no coordinates)
+  const r = ($("modal") as HTMLElement).getBoundingClientRect();
+  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) $("modal").close("");
+});
 const PAGE = 240, GPAGE = 40;
 // Photos taken before 1 June 2021 under the old "High quality" tier are quota-exempt.
 const FREE_BEFORE = Date.UTC(2021, 5, 1) / 1000;
@@ -69,7 +93,7 @@ const HINTS: Record<string, string> = {
         <b>Compare side by side</b> to go through a group copy by copy.`,
   blurry: `The softest 10% <b>by measurement, not by verdict</b> — the sharpest ones here may be fine. Worst first.`,
   marked: `<b>Queued for delete.</b> Click a photo to take it out of the queue.`,
-  deleted: `<b>Items moved to Google Photos Trash.</b> They stay there for 60 days and free space once the Trash
+  deleted: `<b>Items moved to Google Photos Trash.</b> They stay there for 30 days and free space once the Trash
         is emptied. If you restored one, click it here to unmark it.`,
   all: `Everything in the library, largest first.`,
   video: `<b>Videos, largest first.</b> One long video often frees more space than dozens of duplicate photos.
@@ -340,18 +364,20 @@ document.getElementById("pReview")!.addEventListener("click", e => {
   const cell = t.closest<HTMLElement>(".cell"); if (!cell) return;
   const idx = +cell.dataset.idx!;
   if (deleted.has(idx)) {
-    if (!confirm("Mark this as NOT deleted?\n\nOnly do this if you restored it from Google Photos Trash or never deleted it.")) return;
-    deleted.delete(idx); saveDeleted(); paint(idx); updateCounts();
+    ask({ title: "Mark this as not deleted?", body: "Only do this if you restored it from Google Photos Trash or never deleted it.", ok: "Mark not deleted" })
+      .then(ok => { if (ok) { deleted.delete(idx); saveDeleted(); paint(idx); updateCounts(); } });
   } else toggleQueue(idx);
 });
 
-$("autoDupes").onclick = () => {
-  if (!confirm(`Queue every photo except the suggested keeper in each of the ${groups.length} groups?\n\nYou can still take any of them out afterwards.`)) return;
+$("autoDupes").onclick = async () => {
+  if (!await ask({ title: `Queue all but the keeper in ${plural(groups.length, "group")}?`,
+    body: "Every photo except the suggested keeper goes into the delete queue. You can still take any of them out afterwards.",
+    ok: "Queue them" })) return;
   groups.forEach(g => g.items.slice(1).forEach(d => marked.add(d.idx)));
   paintAll(); save(); updateCounts();
 };
-$("clearAll").onclick = () => {
-  if (!confirm(`Take all ${marked.size} items out of the delete queue?`)) return;
+$("clearAll").onclick = async () => {
+  if (!await ask({ title: `Clear the delete queue?`, body: `All ${plural(marked.size, "item")} are taken out of the queue. Nothing is deleted.`, ok: "Clear queue", danger: true })) return;
   marked.clear(); paintAll(); save(); updateCounts();
 };
 $("onlyCounts").addEventListener("change", () => { applyFilter(); updateCounts(); });
@@ -557,7 +583,7 @@ $("cNextG").onclick = () => stepGroup(1);
 $("cClose").onclick = () => closeFull();
 
 document.addEventListener("keydown", e => {
-  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.metaKey || e.ctrlKey || e.altKey || modalOpen()) return;
   const r = parse().name, k = e.key;
   if (r === "view") {
     if (k === "Escape") closeFull();
@@ -830,7 +856,7 @@ async function reconnect(interactive: boolean): Promise<boolean> {
     const picked = cache.canPickHandles() ? await cache.pickWithHandles() : await pickWithInput();
     if (!picked) return false;
     if (cache.archiveIdOf(picked.files) !== session.archiveId) {
-      alert("That isn't the same export this review was built from. Use Start over to open a different one.");
+      await tell("That's a different export", "It isn't the one this review was built from. Use Start over (bottom of the sidebar) to open a different one.");
       return false;
     }
     files = picked.files;
@@ -871,8 +897,9 @@ drop.ondrop = async (e: DragEvent) => {
 };
 
 $("startOver").onclick = async () => {
-  if (!confirm("Forget this export and start over?\n\nThe saved thumbnails and analysis are deleted from this browser, " +
-               "and you can open a different Takeout. Your queue and export history are kept.")) return;
+  if (!await ask({ title: "Forget this export and start over?",
+    body: "The saved thumbnails and analysis are deleted from this browser, and you can open a different Takeout. Your queue is kept.",
+    ok: "Start over", danger: true })) return;
   await cache.clearAll();
   location.hash = "#/setup/2";
   location.reload();
@@ -937,7 +964,7 @@ function renderDel() {
   $("delBar").style.width = total ? `${(100 * gone / total).toFixed(1)}%` : "0";
   $("delAllDone").hidden = !!left || !nDone || delMode === "auto";
   if (!left && nDone) $("delAllDone").innerHTML = `<span><b>✓ ${plural(nDone, "item")} moved to Google Photos Trash.</b> ` +
-    `They free space once the Trash is emptied — Google does that after 60 days, or you can
+    `They free space once the Trash is emptied — Google does that after 30 days, or you can
     <a href="https://photos.google.com/trash" target="_blank" rel="noopener">empty it yourself</a>.` +
     (extStatus ? ` <span class="stat">${esc(extStatus)}</span>` : "") + `</span>`;
   $("delNoLinks").hidden = !(q.length > 0 && q.every(d => !d.photo.url));
@@ -1079,7 +1106,7 @@ $("delList").onclick = (e: MouseEvent) => {
 };
 $("delRead").onclick = () => readLinks();
 document.addEventListener("keydown", e => {
-  if (parse().name !== "delete" || delMode !== "manual" || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (parse().name !== "delete" || delMode !== "manual" || e.metaKey || e.ctrlKey || e.altKey || modalOpen()) return;
   const k = e.key.toLowerCase(), q = queue();
   if (k === "escape") $("delExitManual").click();
   else if (k === "enter" || k === "o") { e.preventDefault(); delOpen(); }
@@ -1118,14 +1145,17 @@ function detectExt(): Promise<{ version: string; features?: string[] } | null> {
   });
 }
 
-function runExt(dryRun: boolean, resuming = false) {
+async function runExt(dryRun: boolean, resuming = false) {
   const todo = todoOf();
   const items = (dryRun ? todo.slice(0, 3) : todo);
   if (!items.length) return;
   const bytes = items.reduce((n, d) => n + (d.counts ? d.bytes : 0), 0);
-  if (!dryRun && !resuming && !confirm(`Move ${items.length.toLocaleString()} item${items.length > 1 ? "s" : ""} (${fmt(bytes)}) to Google Photos Trash?\n\n` +
-      `The extension opens each one in a new tab and clicks Move to trash, largest first. You can stop at any time.\n` +
-      `Items stay restorable in Google Photos Trash for 60 days.`)) return;
+  if (!dryRun && !resuming && !await ask({
+      title: `Move ${plural(items.length, "item")} (${fmt(bytes)}) to Google Photos Trash?`,
+      body: "The extension opens each one in a Google Photos tab and clicks Move to trash, largest first. You can pause or stop at any time. " +
+        "Items stay restorable in Google Photos Trash for 30 days.",
+      ok: "Move to Trash", danger: true })) return;
+  if (extPort) return;                               // a second click while the dialog was open
   const byK = new Map(items.map(d => [d.key, d]));
   let done = 0, failedRow = 0, nDel = 0, nFail = 0, lastReason = "";
   extPort = rt().connect(EXT_ID);
@@ -1248,7 +1278,7 @@ async function checkQuota(interactive: boolean) {
   } catch (e) {
     if (account?.email !== email) return;
     showQuota(savedQuota(email));                 // keep the last good reading
-    if (!(e instanceof NeedsClick) && interactive) alert(`Couldn't read storage: ${e instanceof Error ? e.message : e}`);
+    if (!(e instanceof NeedsClick) && interactive) tell("Couldn't read your storage", e instanceof Error ? e.message : String(e));
   } finally { btn.disabled = ref.disabled = false; }
 }
 
