@@ -69,7 +69,8 @@ delete it afterwards so it isn't deployed).
 - `cache.ts` — IndexedDB `photo-triage`: `session` (photo list, file handles,
   `newKeys`) and `analysis` (per-photo records keyed `archiveId#key`, and
   embeddings keyed `emb:archiveId#key`). Opening a different export carries
-  records over by photo key, so a newer Takeout only analyses new photos.
+  records and the smart-matching index over by photo key, so a newer Takeout
+  only analyzes and indexes new photos.
 - `auth.ts` — GIS sign-in that persists (auto_select/FedCM), token client for
   the quota call; per-account values in localStorage.
 - `main.ts` — the whole UI: a sidebar shell (categories and setup), a top bar

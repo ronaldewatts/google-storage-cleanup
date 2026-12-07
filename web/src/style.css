@@ -396,3 +396,11 @@ label.link{color:var(--accent); cursor:pointer; text-decoration:underline; text-
 .qbadge{min-width:22px; padding:1px 8px; border-radius:999px; text-align:center; font-size:12px; font-variant-numeric:tabular-nums;
   background:#262c36; color:var(--dim)}
 .qbadge.on{background:var(--queue); color:#1a0c05; font-weight:700}
+#aiChip{display:flex; align-items:center; gap:8px; margin-right:10px; padding:5px 12px; border-radius:999px; font-size:12.5px;
+  background:#16233a; border:1px solid #27406a; color:#a9c8ff; text-decoration:none; font-variant-numeric:tabular-nums}
+#aiChip[hidden]{display:none}
+#aiChip:hover{color:var(--ink)}
+.spin{width:10px; height:10px; border-radius:50%; border:2px solid #27406a; border-top-color:var(--accent); animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){ .spin{animation:none} }
+@media (max-width:799px){ #topbar{display:flex; align-items:center} #aiChip{margin-right:6px} }

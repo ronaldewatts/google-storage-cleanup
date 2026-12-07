@@ -1362,6 +1362,7 @@ function smartProgress(text: string, frac: number) {
   const t = document.getElementById("ovAiText"), b = document.getElementById("ovAiBar");
   if (t) t.textContent = text;
   if (b) b.style.width = `${frac * 100}%`;
+  $("aiChipText").textContent = text.startsWith("Downloading") ? `Downloading model ${Math.round(frac * 100)}%` : `Indexing ${Math.round(frac * 100)}%`;
 }
 /** The Overview shows smart matching only while it's working, so you can see it happening. */
 function renderOvSmart() {
@@ -1375,6 +1376,8 @@ function renderOvSmart() {
 }
 function renderSmart() {
   renderOvSmart();
+  // Visible on every page while it runs; it goes away when indexing is done.
+  $("aiChip").hidden = !indexing;
   const on = smartOn();
   $("aiOff").hidden = on;
   $("aiRun").hidden = !indexing;
@@ -1418,8 +1421,10 @@ async function load(files: File[], handles?: any[]) {
   // weren't in the old export are remembered as "new". Queue, kept and deleted
   // marks live in localStorage by photo key, so they carry over by themselves.
   let carried: Map<string, cache.Record_> | null = null, prevKeys: Set<string> | null = null;
+  let carriedEmb: Map<string, Float32Array> | null = null;
   if (session && session.archiveId !== archiveId) {
     carried = await cache.allRecords(session.archiveId);
+    carriedEmb = await cache.allEmbeds(session.archiveId).catch(() => null);   // smart-matching index
     prevKeys = new Set(session.photos.filter(p => !p.artifact).map(p => p.key));
     await cache.clearAll();
   }
@@ -1439,7 +1444,8 @@ async function load(files: File[], handles?: any[]) {
     if (carried) {
       const want = new Set(r.photos.map(p => p.key));
       await cache.putRecords(archiveId, [...carried].filter(([k]) => want.has(k)));
-      carried = null;
+      if (carriedEmb?.size) await cache.putEmbeds(archiveId, [...carriedEmb].filter(([k]) => want.has(k)));
+      carried = carriedEmb = null;
     }
     cache.persist();
     renderSetupBox(2);
