@@ -218,11 +218,10 @@ function updateCounts() {
 
   // A byte count means little without knowing what it does to the 15 GB ceiling.
   const q = quota, proj = $("projection");
-  if (q) {
+  // The storage button already shows the current total; this line only adds the queue's effect.
+  if (q && real) {
     const after = q.used - real;
-    proj.innerHTML = real
-      ? `Deleting the queue takes you from <b>${fmt(q.used)}</b> to <b>${fmt(after)}</b> of ${fmt(q.limit)} (${Math.round(100 * after / q.limit)}% full)`
-      : `${fmt(q.used)} of ${fmt(q.limit)} used (${Math.round(100 * q.used / q.limit)}% full)`;
+    proj.innerHTML = `After deleting the queue: <b>${fmt(after)}</b> (${Math.round(100 * after / q.limit)}% full)`;
   } else proj.textContent = "";
   renderNav();
 }
@@ -1267,7 +1266,7 @@ function showQuota(q: SavedQuota | null) {
   if (!account) return;
   quota = q ? { email: account.email, used: q.usage, limit: q.limit } : null;
   btn.textContent = q
-    ? `${fmt(q.usage)} of ${fmt(q.limit)} used · ${ago(q.at)}`
+    ? `${fmt(q.usage)} of ${fmt(q.limit)} used (${Math.round(100 * q.usage / q.limit)}%) · ${ago(q.at)}`
     : (hasConsent(account.email) ? "Refresh storage" : "Check my storage");
   btn.title = q ? "Click to refresh" : (hasConsent(account.email) ? "" : "First time: Google asks you to allow read access to your storage total");
   updateCounts();
