@@ -541,7 +541,8 @@ const stepCandidate = (n: number) => {
 function decide(del: boolean) {
   const d = cItems[cPos]; if (!d || deleted.has(d.idx)) return;
   toggleQueue(d.idx, del); paintCandidate();
-  if (cPos < cItems.length - 1) setTimeout(() => stepCandidate(1), 180);   // brief beat to see it land
+  // Delete stays on the photo so the choice can be seen and undone; Keep moves on.
+  if (!del && cPos < cItems.length - 1) setTimeout(() => stepCandidate(1), 180);
 }
 const stepGroup = (n: number) => {
   const order = groupOrder(), gi = order.indexOf(cGid), next = order[gi + n];
