@@ -355,3 +355,17 @@ label.link{color:var(--accent); cursor:pointer; text-decoration:underline; text-
 #s4Actions{margin-top:16px}
 #aiCard > div{display:flex; flex-direction:column; gap:10px; align-items:flex-start}
 #aiCard .bar{align-self:stretch}
+
+/* overview: Google storage */
+#ovStorage .row h2{margin:0}
+#ovStorage p.big{margin:10px 0 8px; font-size:18px}
+#ovStorage .mbar{height:12px}
+#ovStorage .mbar i.keep{background:var(--accent)}
+#ovStorage .mbar.high i.keep{background:#f0b44c}
+#ovStorage .mbar i.frees{background:repeating-linear-gradient(135deg, var(--queue) 0 3px, transparent 3px 6px)}
+.ovfacts{display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:12px 20px; margin:14px 0 8px}
+.ovfacts dt{color:var(--dim); font-size:12.5px}
+.ovfacts dd{margin:2px 0 0; font-size:15px; font-weight:600}
+.ovfacts dd.frees{color:var(--queue)}
+.ovfacts > div{display:block}
+.ovfacts dd{text-align:left}

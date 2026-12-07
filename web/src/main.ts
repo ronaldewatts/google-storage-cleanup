@@ -271,8 +271,8 @@ function renderOverview() {
   const sum = (l: Item[]) => l.reduce((n, d) => n + d.bytes, 0);
   const counting = live.filter(d => d.counts);
   const total = sum(live), uses = sum(counting);
-  $("ovLead").innerHTML = `This export has <b>${plural(live.length, "item")}</b> (${fmt(total)}); <b>${fmt(uses)}</b> of it uses storage.` +
-    (quota ? ` Your Google account uses ${fmt(quota.used)} of ${fmt(quota.limit)}, including Gmail and Drive.` : "");
+  $("ovLead").innerHTML = `This export has <b>${plural(live.length, "item")}</b> (${fmt(total)}); <b>${fmt(uses)}</b> of it uses storage.`;
+  renderOvStorage(uses);
   $("ovUpgrade").hidden = !detailsOutdated();
 
   // Where the space goes: what each category could free (deleting frees the whole item).
@@ -325,6 +325,46 @@ function renderOverview() {
   $("ovWins").innerHTML = wins.join("");
   renderPlan();
 }
+
+/** The account's real storage, as in the sidebar meter but with the details spelled out. */
+function renderOvStorage(exportUses: number) {
+  const host = $("ovStorage");
+  const head = `<div class="row spread"><h2>Google storage</h2>`;
+  if (!account) {
+    host.innerHTML = `${head}</div><p class="stat">Sign in at the bottom of the sidebar to see how full your Google storage is
+      and what your queue would free. Photos, Gmail and Drive share it.</p>`;
+    return;
+  }
+  const saved = savedQuota(account.email);
+  if (!quota || !saved) {
+    host.innerHTML = `${head}</div><p class="stat">Google asks once to let Photo Triage read your storage total — nothing else.</p>
+      <button class="btn primary" data-quota>Check my storage</button>`;
+    return;
+  }
+  const q = quota, pct = (n: number) => Math.min(100, Math.max(0, 100 * n / q.limit));
+  let queued = 0;
+  for (const d of DATA!.items) if (marked.has(d.idx) && !deleted.has(d.idx) && d.counts) queued += d.bytes;
+  const frees = Math.min(queued, q.used), after = q.used - frees;
+  const facts: string[] = [
+    `<div><dt>Free</dt><dd>${fmt(Math.max(0, q.limit - q.used))}</dd></div>`,
+    `<div><dt>Photos in this export that count</dt><dd>${fmt(exportUses)}</dd></div>`,
+    `<div><dt>Gmail, Drive and the rest</dt><dd>${q.used > exportUses ? `about ${fmt(q.used - exportUses)}` : "—"}</dd></div>`,
+  ];
+  if (q.driveTrash > 0) facts.push(`<div><dt>In Drive's Trash</dt><dd>${fmt(q.driveTrash)}</dd></div>`);
+  facts.push(frees
+    // "→ after" only when it shows a change at this precision (no "11.88 GB → 11.88 GB").
+    ? `<div><dt>Deleting your queue frees</dt><dd class="frees">${fmt(frees)}${fmt(after) !== fmt(q.used) ? ` → ${fmt(after)} (${Math.round(pct(after))}%)` : ""}</dd></div>`
+    : `<div><dt>Your queue</dt><dd>Empty</dd></div>`);
+  host.innerHTML = `${head}<button class="link" data-quota title="Check again">↻ ${esc(ago(saved.at))}</button></div>
+    <p class="big"><b>${fmt(q.used)}</b> of ${fmt(q.limit)} used · ${Math.round(pct(q.used))}%</p>
+    <div class="mbar${q.used / q.limit > .9 ? " high" : ""}" role="img" aria-label="${Math.round(pct(q.used))}% of storage used">
+      <i class="keep" style="width:${pct(q.used - frees)}%"></i><i class="frees" style="width:${pct(frees)}%"></i></div>
+    <dl class="ovfacts">${facts.join("")}</dl>
+    <p class="stat">The export can be older than your library, so "the rest" is an estimate.</p>`;
+}
+$("ovStorage").addEventListener("click", (e: Event) => {
+  if ((e.target as HTMLElement).closest("[data-quota]")) checkQuota(true).then(() => { if (parse().name === "overview") renderOverview(); });
+});
 
 /** The items in groups of one kind that aren't the suggested keeper and use storage. */
 function extras(live: Item[], kind: Kind): Item[] {
