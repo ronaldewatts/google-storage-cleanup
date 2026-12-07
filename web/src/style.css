@@ -356,7 +356,7 @@ dt{color:var(--dim)} dd{margin:0; text-align:right}
 }
 
 /* refine row */
-#q{background:#0f1216; color:var(--ink); border:1px solid var(--line); border-radius:8px; padding:7px 10px; min-width:240px; font:inherit; font-size:13.5px}
+#q{background:#0f1216; color:var(--ink); border:1px solid var(--line); border-radius:8px; padding:7px 10px; min-width:min(360px, 100%); font:inherit; font-size:13.5px}
 #q.active, .filters select.active{border-color:#5b9cff}
 .filters select{max-width:200px}
 /* plan */

@@ -524,12 +524,27 @@ function refineTo(id: string, value: string, label: string) {
   sel.value = value; sel.classList.add("active");
   rendered = ""; go("#/review/all");
 }
+/** What the search box matches as text: file name, albums, people, where it came from, and when. */
+const textOf = new WeakMap<Item, string>();
+function haystack(d: Item): string {
+  let h = textOf.get(d);
+  if (h == null) {
+    const t = d.ts ? new Date(d.ts * 1000) : null;
+    // Tagged people also answer "people"/"person": Takeout only has names you gave Google.
+    h = [d.name, ...d.albums, ...d.people, d.people.length ? "people person" : "", sourceLabel(sourceOf(d)), d.app,
+      t ? `${t.getFullYear()} ${MONTHS[t.getMonth()]}` : "",
+      d.video ? "video" : "", d.live ? "live photo" : "", d.screenshot ? "screenshot" : "", d.fav ? "favorite" : "",
+      d.origin === "creation" ? "google creation" : ""].join(" ").toLowerCase();
+    textOf.set(d, h);
+  }
+  return h;
+}
+/** Every word of the query has to appear somewhere in the item's text. */
+const textMatches = (d: Item, q: string) => q.toLowerCase().split(/\s+/).filter(Boolean).every(w => haystack(d).includes(w));
 function refineMatches(d: Item) {
   if (!dateMatches(d)) return false;
-  const q = ($("q").value as string).trim().toLowerCase();
-  if (smartHits) { if (!smartHits.has(d.idx)) return false; }
-  else if (q && !d.name.toLowerCase().includes(q) && !d.albums.some(a => a.toLowerCase().includes(q))
-      && !d.people.some(p => p.toLowerCase().includes(q))) return false;
+  const q = ($("q").value as string).trim();
+  if (q && !textMatches(d, q) && !smartHits?.has(d.idx)) return false;
   const p = $("fPerson").value;
   if (p && (p === "-" ? d.people.length > 0 : !d.people.includes(p))) return false;
   const a = $("fAlbum").value;
@@ -672,7 +687,11 @@ function computeView() {
     view = DATA!.items.filter(pass);
     if (sort === "newest") view.sort((a, b) => (b.ts || 0) - (a.ts || 0));
     else if (sort === "oldest") view.sort((a, b) => (a.ts || 0) - (b.ts || 0));
-    else if (smartHits) view.sort((a, b) => smartHits!.get(b.idx)! - smartHits!.get(a.idx)!);  // best match first
+    else if (smartHits && $("q").value.trim()) {
+      // Best match first: text matches (names, albums, people…), then by how well the content matches.
+      const q = $("q").value.trim(), rel = (d: Item) => (textMatches(d, q) ? 1 : 0) + (smartHits!.get(d.idx) ?? 0);
+      view.sort((a, b) => rel(b) - rel(a));
+    }
     else if (active === "blurry" && sort === "recover") view.sort((a, b) => a.blur - b.blur);  // worst first
     else view.sort((a, b) => b.bytes - a.bytes);
   }
@@ -707,7 +726,7 @@ function renderSummary() {
   }
   $("summary").innerHTML = s;
 }
-const reviewKey = () => [active, onlyCountsOn(), $("year").value, $("month").value, $("sort").value, $("q").value, $("qSmart").checked,
+const reviewKey = () => [active, onlyCountsOn(), $("year").value, $("month").value, $("sort").value, $("q").value, smartHits?.size ?? -1,
   ...REFINE.map(id => $(id).value)].join("|");
 
 document.getElementById("pReview")!.addEventListener("click", e => {
@@ -750,28 +769,35 @@ for (const id of ["year", "month", "sort", ...REFINE]) {
 let qTimer = 0;
 $("q").addEventListener("input", () => {
   clearTimeout(qTimer);
-  qTimer = window.setTimeout(runSearch, $("qSmart").checked ? 500 : 250);
+  qTimer = window.setTimeout(runSearch, 300);
 });
-$("qSmart").addEventListener("change", runSearch);
 async function runSearch() {
   const q = $("q").value.trim();
   $("q").classList.toggle("active", !!q);
   smartHits = null;
-  if (q && $("qSmart").checked) {
+  // With smart matching on, the search also looks at what's in each photo; the
+  // text match above always applies too.
+  if (q && smartOn() && embeds.size) {
     $("qStatus").textContent = "Searching…";
     try {
-      await ai.loadModel(f => $("qStatus").textContent = `Loading the model… ${Math.round(f * 100)}%`);
+      await ai.loadModel(f => $("qStatus").textContent = `Loading the search model… ${Math.round(f * 100)}%`);
       const [t, base] = await Promise.all([ai.embedText(q), baseline ??= ai.embedText("something")]);
       if ($("q").value.trim() !== q) return;          // typed on meanwhile
       // CLIP scores every image similarly against any text (around 0.2-0.3), and
-      // some images score high against everything. Measuring each image against a
-      // neutral prompt as well and keeping what scores clearly above it leaves
-      // only real matches ("dog" finds nothing in a library without dogs).
+      // some images score high against everything, so each image is measured
+      // against a neutral prompt too. How far above that a real match lands
+      // differs a lot by word ("dog" ~0.04, "car" ~0.01), so the cut is relative
+      // to this query's own spread: 3 spreads above the median, where the spread
+      // is measured on the lower half only (the non-matches), so a word that
+      // matches much of the library doesn't raise its own bar. Also within 0.06
+      // of the best match (one photo far out means the rest is noise), and never
+      // below 0.008. Tuned by eye on a 400-photo sample of a real library.
       const scored = DATA!.items.filter(d => embeds.has(d.key))
-        .map(d => { const e = embeds.get(d.key)!; return [d.idx, ai.dot(t, e) - ai.dot(base, e)] as [number, number]; })
-        .sort((a, b) => b[1] - a[1]);
-      const top = scored[0]?.[1] ?? 0;
-      smartHits = new Map(scored.filter(([, s], i) => i < 300 && s >= Math.max(0.025, top - 0.025)));
+        .map(d => { const e = embeds.get(d.key)!; return [d.idx, ai.dot(t, e) - ai.dot(base, e)] as [number, number]; });
+      const v = scored.map(x => x[1]).sort((a, b) => a - b), med = v[Math.floor(v.length / 2)] ?? 0;
+      const low = v.filter(x => x < med), spread = Math.sqrt(low.reduce((a, x) => a + (x - med) ** 2, 0) / Math.max(1, low.length));
+      const cut = Math.max(0.008, med + 3 * spread, (v[v.length - 1] ?? 0) - 0.06);
+      smartHits = new Map(scored.filter(([, s]) => s >= cut));
       $("qStatus").textContent = "";
     } catch (e) {
       baseline = null;
@@ -1353,14 +1379,14 @@ function renderSmart() {
   $("aiOff").hidden = on;
   $("aiRun").hidden = !indexing;
   $("aiOn").hidden = !on || indexing;
-  $("qSmartWrap").hidden = !on;
+  $("q").placeholder = on ? "Search names, albums, people, dates — or what's in a photo" : "Search names, albums, people, dates";
   $("aiNext").textContent = on ? (DATA ? "Continue to the overview →" : "Continue →") : "Skip — not now";
   $("aiNext").classList.toggle("primary", on);
   if (on && !DATA) $("aiDone").textContent = "Turned on. Your photos are indexed once your export is open.";
   if (on && DATA) {
     const scenes = new Set(DATA.items.map(d => d.scene).filter(x => x != null)).size;
     $("aiDone").innerHTML = `${plural(embeds.size, "item")} indexed · <a href="#/review/scenes">${plural(scenes, "same-scene group")}</a>. ` +
-      `To search by what's in a photo, tick <b>By content</b> next to the search box on any review page.`;
+      `The search box on review pages now also finds photos by what's in them ("dog", "beach", "snow").`;
   }
 }
 // The step's own text names what is downloaded and from where; the button is the consent.
@@ -1377,7 +1403,7 @@ $("aiNext").onclick = (e: Event) => {
 $("aiOffBtn").onclick = async () => {
   if (!await ask({ title: "Turn smart matching off?", body: "Same-scene groups and search by content go away. The index stays in this browser until you start over.", ok: "Turn off" })) return;
   localStorage.removeItem("pt:ai");
-  embeds = new Map(); computeScenes(); smartHits = null; $("qSmart").checked = false;
+  embeds = new Map(); computeScenes(); smartHits = null;
   rendered = ""; renderSmart(); renderNav(); renderOverview();
 };
 

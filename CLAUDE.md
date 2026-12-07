@@ -62,7 +62,10 @@ delete it afterwards so it isn't deployed).
 - `ai.ts` — optional, opt-in (setup step 4) CLIP (transformers.js, lazy chunk) for "Same scene"
   groups and search by content. The model comes from Hugging Face and the ONNX
   runtime from jsDelivr (both named in `privacy.html`); nothing is uploaded.
-  Search scores each image against the query minus a neutral prompt.
+  Search scores each image against the query minus a neutral prompt, with a
+  cut relative to the query's own spread (see `runSearch`). There is one search
+  box: it always matches item text (`haystack`: name, albums, people, source,
+  date) and, with smart matching on, content as well.
 - `cache.ts` — IndexedDB `photo-triage`: `session` (photo list, file handles,
   `newKeys`) and `analysis` (per-photo records keyed `archiveId#key`, and
   embeddings keyed `emb:archiveId#key`). Opening a different export carries
