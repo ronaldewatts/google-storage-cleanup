@@ -29,6 +29,29 @@ chrome.runtime.onMessageExternal.addListener((msg, _sender, reply) => {
 
 chrome.runtime.onConnectExternal.addListener(port => {
   let stop = false, paused = false, tabId = null;
+  // The Photo Triage tab that started the run: the work tab opens beside it and
+  // focus returns to it when the run ends.
+  const app = port.sender?.tab;
+  // It works in the background so the person can watch progress in the app.
+  const workTab = () => chrome.tabs.create({ url: "about:blank", active: !app,
+    ...(app ? { windowId: app.windowId, index: app.index + 1 } : {}) }).catch(() =>
+    chrome.tabs.create({ url: "about:blank", active: false }));
+  const backToApp = async () => {
+    if (app?.id == null) return;
+    await chrome.tabs.update(app.id, { active: true }).catch(() => {});
+    await chrome.windows.update(app.windowId, { focused: true }).catch(() => {});
+  };
+  const attempt = async (it, dryRun) => {
+    try {
+      await load(tabId, it.url);
+      const [{ result }] = await chrome.scripting.executeScript({
+        target: { tabId }, func: trashHere, args: [LINK.exec(it.url)[1], dryRun],
+      });
+      return result;
+    } catch (e) {
+      return { status: "failed", reason: String(e?.message ?? e) };
+    }
+  };
   port.onDisconnect.addListener(() => { stop = true; });
   port.onMessage.addListener(async msg => {
     if (msg?.type === "stop") { stop = true; return; }
@@ -43,8 +66,7 @@ chrome.runtime.onConnectExternal.addListener(port => {
     send({ type: "start", total: items.length, rejected: msg.items.length - items.length });
 
     try {
-      const tab = await chrome.tabs.create({ url: "about:blank", active: true });
-      tabId = tab.id;
+      tabId = (await workTab()).id;
       for (const it of items) {
         if (paused && !stop) {
           send({ type: "paused" });
@@ -54,17 +76,19 @@ chrome.runtime.onConnectExternal.addListener(port => {
         if (stop) break;
         // The person may have closed the tab while it was paused.
         if (!(await chrome.tabs.get(tabId).catch(() => null)))
-          tabId = (await chrome.tabs.create({ url: "about:blank", active: true })).id;
+          tabId = (await workTab()).id;
         send({ type: "item", key: it.key, status: "working" });
-        let result;
-        try {
-          await load(tabId, it.url);
-          const [{ result: r }] = await chrome.scripting.executeScript({
-            target: { tabId }, func: trashHere, args: [LINK.exec(it.url)[1], dryRun],
-          });
-          result = r;
-        } catch (e) {
-          result = { status: "failed", reason: String(e?.message ?? e) };
+        let result = await attempt(it, dryRun);
+        // Chrome throttles background tabs (timers, animation frames), which can
+        // stall Google's dialogs. A failure gets one more try with the tab in
+        // front, then focus goes straight back to the app. Reloading the item is
+        // safe: a photo already moved to Trash still opens, and "not found" stops
+        // before anything is pressed.
+        if (result?.status === "failed" && app && !stop
+            && !/tab was closed/.test(result.reason || "")) {
+          await chrome.tabs.update(tabId, { active: true }).catch(() => {});
+          result = await attempt(it, dryRun);
+          await backToApp();
         }
         send({ type: "item", key: it.key, ...result });
         // A person-like pace; also gives Google's page time to settle.
@@ -72,6 +96,8 @@ chrome.runtime.onConnectExternal.addListener(port => {
       }
     } finally {
       send({ type: "done", stopped: stop });
+      // Back to the app first, so closing the work tab never lands on another tab.
+      await backToApp();
       if (tabId != null) chrome.tabs.remove(tabId).catch(() => {});
     }
   });

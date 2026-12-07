@@ -1152,7 +1152,7 @@ async function runExt(dryRun: boolean, resuming = false) {
   const bytes = items.reduce((n, d) => n + (d.counts ? d.bytes : 0), 0);
   if (!dryRun && !resuming && !await ask({
       title: `Move ${plural(items.length, "item")} (${fmt(bytes)}) to Google Photos Trash?`,
-      body: "The extension opens each one in a Google Photos tab and clicks Move to trash, largest first. You can pause or stop at any time. " +
+      body: "The extension opens each one in a background Google Photos tab and clicks Move to trash, largest first. Progress shows here; you can pause or stop at any time. " +
         "Items stay restorable in Google Photos Trash for 30 days.",
       ok: "Move to Trash", danger: true })) return;
   if (extPort) return;                               // a second click while the dialog was open
@@ -1167,7 +1167,7 @@ async function runExt(dryRun: boolean, resuming = false) {
   const markGone = (x: Item) => { if (!dryRun) { deleted.add(x.idx); saveDeleted(); paint(x.idx); } nGone++; };
   extPort = rt().connect(EXT_ID);
   delMode = "auto"; extDry = dryRun; extPaused = pausePending = fallbackPaused = false;
-  extStatus = "Starting… a Google Photos tab opens and works through the queue.";
+  extStatus = "Starting… a Google Photos tab opens in the background and works through the queue.";
   extPort.onMessage.addListener((m: any) => {
     const d = m.key ? byK.get(m.key) : undefined;
     if (m.type === "paused") { extPaused = true; pausePending = false; extStatus = `Paused after ${done} of ${items.length}. Resume whenever you like.`; }
