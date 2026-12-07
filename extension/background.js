@@ -21,15 +21,21 @@ chrome.runtime.onInstalled.addListener(({ reason }) => {
   if (home) chrome.tabs.create({ url: new URL("extension.html?installed=1", home).href });
 });
 
+// features tells the page what this version can do, so a newer page still
+// works with an older installed copy (it falls back to stop-and-restart).
 chrome.runtime.onMessageExternal.addListener((msg, _sender, reply) => {
-  if (msg?.type === "ping") reply({ ok: true, version: chrome.runtime.getManifest().version });
+  if (msg?.type === "ping") reply({ ok: true, version: chrome.runtime.getManifest().version, features: ["pause"] });
 });
 
 chrome.runtime.onConnectExternal.addListener(port => {
-  let stop = false, tabId = null;
+  let stop = false, paused = false, tabId = null;
   port.onDisconnect.addListener(() => { stop = true; });
   port.onMessage.addListener(async msg => {
     if (msg?.type === "stop") { stop = true; return; }
+    // Pause takes effect between items: the one in progress always finishes,
+    // so Google's "Move to trash" dialog is never left half-done.
+    if (msg?.type === "pause") { paused = true; return; }
+    if (msg?.type === "resume") { paused = false; return; }
     if (msg?.type !== "run" || !Array.isArray(msg.items)) return;
     const dryRun = !!msg.dryRun;
     const items = msg.items.filter(i => typeof i?.url === "string" && LINK.test(i.url));
@@ -40,7 +46,15 @@ chrome.runtime.onConnectExternal.addListener(port => {
       const tab = await chrome.tabs.create({ url: "about:blank", active: true });
       tabId = tab.id;
       for (const it of items) {
+        if (paused && !stop) {
+          send({ type: "paused" });
+          while (paused && !stop) await sleep(300);
+          if (!stop) send({ type: "resumed" });
+        }
         if (stop) break;
+        // The person may have closed the tab while it was paused.
+        if (!(await chrome.tabs.get(tabId).catch(() => null)))
+          tabId = (await chrome.tabs.create({ url: "about:blank", active: true })).id;
         send({ type: "item", key: it.key, status: "working" });
         let result;
         try {

@@ -8,8 +8,8 @@ Photo Triage: a static, client-only web app (GitHub Pages) for cleaning up Googl
 Photos, plus an optional Chrome extension that performs the deletions. There is
 no server and no backend storage; everything happens in the user's browser.
 
-- `web/` — the app (Vite + TypeScript, no framework). Two pages: `index.html`
-  (the app) and `extension.html` (the extension's install page).
+- `web/` — the app (Vite + TypeScript, no framework). Three pages: `index.html`
+  (the app), `extension.html` (the extension's install page) and `privacy.html`.
 - `extension/` — the deleter extension (Manifest V3, plain JS, no build step).
 - `.github/workflows/pages.yml` — builds `web/` and deploys to Pages.
 
@@ -25,7 +25,8 @@ npm run ext:zip    # just rebuild web/public/photo-triage-deleter.zip
 ```
 
 There are no automated tests; verify in the browser (the dev server serves
-`web/public/`, so a test zip can be fetched from there and fed to `#file`).
+`web/public/`, so a test zip can be fetched from there and fed to `#file`;
+delete it afterwards so it isn't deployed).
 
 ## Hard constraints (from Google, not choices)
 
@@ -56,8 +57,12 @@ There are no automated tests; verify in the browser (the dev server serves
   and `analysis` (per-photo records keyed `archiveId#key`).
 - `auth.ts` — GIS sign-in that persists (auto_select/FedCM), token client for
   the quota call; per-account values in localStorage.
-- `main.ts` — review UI, marks/export/deleted state (localStorage, per account,
-  by photo key), delete checklist, extension bridge.
+- `main.ts` — the whole UI: a sidebar shell and hash routes so the browser's
+  Back button always works (`#/setup/1-3`, `#/review/<filter>`, `#/view/<key>`,
+  `#/compare/<group>[/<key>]`, `#/delete`). Viewers step with `replaceState`, so
+  one Back returns to the grid. Queue ("marked")/export/deleted state lives in
+  localStorage per account, by photo key. The delete page chooses extension or
+  checklist, then shows progress on the same page.
 
 Files that are parts of one Google Photos item (an edit and its original, a Live
 Photo's still and clip) share a `url`; `showReview` merges them into one entry
