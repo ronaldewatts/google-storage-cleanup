@@ -26,7 +26,7 @@ async function slot<T>(fn: () => Promise<T>): Promise<T> {
   try { return await fn(); } finally { active--; waiting.shift()?.(); }
 }
 
-function grey(bmp: ImageBitmap, w: number, h: number): Uint8Array {
+function gray(bmp: ImageBitmap, w: number, h: number): Uint8Array {
   const c = new OffscreenCanvas(w, h), ctx = c.getContext("2d", { willReadFrequently: true })!;
   ctx.imageSmoothingQuality = "high";
   ctx.drawImage(bmp, 0, 0, w, h);
@@ -43,7 +43,7 @@ function dhash(g: Uint8Array): Uint8Array {
   return out;
 }
 
-/** blur/mean/std on a 256x256 grey copy, matching Pillow's FIND_EDGES kernel, clipped. */
+/** blur/mean/std on a 256x256 gray copy, matching Pillow's FIND_EDGES kernel, clipped. */
 function signals(g: Uint8Array) {
   const N = 256;
   let sum = 0, sq = 0;
@@ -87,7 +87,7 @@ export async function videoSig(a: Analysis): Promise<Sig | null> {
   if (!a.video || !a.w || !a.duration) return null;
   try {
     const bmp = await createImageBitmap(await (await fetch(a.url)).blob());
-    const sig = { hash: dhash(grey(bmp, 9, 8)), grey: grey(bmp, 64, 64) };
+    const sig = { hash: dhash(gray(bmp, 9, 8)), gray: gray(bmp, 64, 64) };
     bmp.close();
     return sig;
   } catch { return null; }
@@ -95,7 +95,7 @@ export async function videoSig(a: Analysis): Promise<Sig | null> {
 
 /** Rebuild an Analysis from a stored record (no decoding). */
 export function fromRecord(p: Photo, r: Record_): Analysis {
-  const sig = { hash: r.hash, grey: r.grey };
+  const sig = { hash: r.hash, gray: r.gray };
   if (!r.video) p.sig = sig;      // videos never join duplicate groups
   return { url: URL.createObjectURL(r.thumb), sig, w: r.w, h: r.h, blur: r.blur,
            mean: r.mean, std: r.std, screenshot: r.screenshot, video: r.video, duration: r.duration };
@@ -150,13 +150,13 @@ async function analyzeVideo(p: Photo, archiveId: string): Promise<Analysis> {
     }
     const empty = new Uint8Array(0);
     const rec = { w, h, blur: Infinity, mean: 128, std: 64, screenshot: false,
-                  hash: empty, grey: empty, thumb, video: true, duration };
+                  hash: empty, gray: empty, thumb, video: true, duration };
     await putRecord(archiveId, p.key, rec);
     return fromRecord(p, rec);
   });
 }
 
-/** Analyse one photo, reusing a stored result so an interrupted run resumes. */
+/** Analyze one photo, reusing a stored result so an interrupted run resumes. */
 export function analyze(p: Photo, archiveId: string): Promise<Analysis | null> {
   let hit = cache.get(p);
   if (!hit && p.video) {
@@ -191,8 +191,8 @@ export function analyze(p: Photo, archiveId: string): Promise<Analysis | null> {
         c.getContext("2d")!.drawImage(bmp, 0, 0);
         const thumb = await c.convertToBlob({ type: "image/jpeg", quality: 0.8 });
         const url = URL.createObjectURL(thumb);
-        const sig = { hash: dhash(grey(bmp, 9, 8)), grey: grey(bmp, 64, 64) };
-        const s = signals(grey(bmp, 256, 256));
+        const sig = { hash: dhash(gray(bmp, 9, 8)), gray: gray(bmp, 64, 64) };
+        const s = signals(gray(bmp, 256, 256));
         bmp.close();
         p.sig = sig;
 
@@ -202,7 +202,7 @@ export function analyze(p: Photo, archiveId: string): Promise<Analysis | null> {
           const ar = Math.max(w, h) / Math.min(w, h);
           screenshot = ar >= 1.7 && ar <= 2.4;
         }
-        await putRecord(archiveId, p.key, { w, h, ...s, screenshot, hash: sig.hash, grey: sig.grey, thumb });
+        await putRecord(archiveId, p.key, { w, h, ...s, screenshot, hash: sig.hash, gray: sig.gray, thumb });
         return { url, sig, w, h, ...s, screenshot };
       } catch { return null; }
     });

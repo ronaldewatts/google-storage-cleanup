@@ -100,7 +100,7 @@ function requestToken(email: string): Promise<Token> {
         : res({ value: r.access_token, expires: Date.now() + (r.expires_in - 60) * 1000 }),
       // popup_failed_to_open: the browser blocked it because there was no click.
       error_callback: (e: any) => rej(e?.type === "popup_failed_to_open"
-        ? new NeedsClick("popup blocked") : new Error(e?.message ?? e?.type ?? "cancelled")),
+        ? new NeedsClick("popup blocked") : new Error(e?.message ?? e?.type ?? "canceled")),
     });
     client.requestAccessToken();
   });

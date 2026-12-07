@@ -112,7 +112,7 @@ function load(tabId, url) {
 
 /**
  * Runs inside the photos.google.com tab. Must be self-contained (it is
- * serialised into the page). Returns { status, reason? }.
+ * serialized into the page). Returns { status, reason? }.
  */
 async function trashHere(id, dryRun) {
   const sleep = ms => new Promise(r => setTimeout(r, ms));

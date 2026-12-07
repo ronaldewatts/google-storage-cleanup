@@ -1,6 +1,6 @@
 // Everything needed to reopen the review UI without the zip lives here, in the
 // browser's own IndexedDB: the photo list (from the zip's directory + sidecar
-// dates) and one record per analysed photo (thumbnail, scores, signature).
+// dates) and one record per analyzed photo (thumbnail, scores, signature).
 // The zip itself is only needed again for full-size views; in Chromium its file
 // handles are stored too, so it can be reopened without picking it again.
 
@@ -15,14 +15,14 @@ export interface Session {
   files: { name: string; size: number; lastModified: number }[];
   handles?: any[];            // FileSystemFileHandle[] where supported
   photos: PhotoMeta[];
-  analysed: boolean;          // true once every photo has a record
+  analyzed: boolean;          // true once every photo has a record
   metaVersion?: number;       // META_VERSION the sidecars were read with
   newKeys?: string[];         // photo keys that weren't in the export opened before this one
   savedAt: number;
 }
 export interface Record_ {
   w: number; h: number; blur: number; mean: number; std: number; screenshot: boolean;
-  hash: Uint8Array; grey: Uint8Array; thumb: Blob;
+  hash: Uint8Array; gray: Uint8Array; thumb: Blob;
   video?: boolean; duration?: number;
 }
 
@@ -47,8 +47,18 @@ async function store(name: string, mode: IDBTransactionMode = "readonly") {
 export const archiveIdOf = (files: File[]) =>
   files.map(f => `${f.name}:${f.size}:${f.lastModified}`).sort().join("|");
 
+// Sessions and records saved before the field names switched to American
+// spelling used "analysed" and "grey"; read either.
+const fixSession = (s: any): Session | undefined => {
+  if (s && s.analyzed === undefined && "analysed" in s) { s.analyzed = s.analysed; delete s.analysed; }
+  return s;
+};
+const fixRecord = (r: any): Record_ | undefined => {
+  if (r && r.gray === undefined && "grey" in r) { r.gray = r.grey; delete r.grey; }
+  return r;
+};
 export async function getSession(): Promise<Session | undefined> {
-  return req((await store("session")).get("current"));
+  return fixSession(await req((await store("session")).get("current")));
 }
 export async function putSession(s: Session) {
   await req((await store("session", "readwrite")).put(s, "current"));
@@ -56,7 +66,7 @@ export async function putSession(s: Session) {
 
 const akey = (archiveId: string, photoKey: string) => `${archiveId}#${photoKey}`;
 export async function getRecord(archiveId: string, photoKey: string): Promise<Record_ | undefined> {
-  return req((await store("analysis")).get(akey(archiveId, photoKey)));
+  return fixRecord(await req((await store("analysis")).get(akey(archiveId, photoKey))));
 }
 export async function putRecord(archiveId: string, photoKey: string, r: Record_) {
   await req((await store("analysis", "readwrite")).put(r, akey(archiveId, photoKey)));
@@ -87,7 +97,7 @@ export async function allRecords(archiveId: string): Promise<Map<string, Record_
   const s = await store("analysis");
   const range = IDBKeyRange.bound(`${archiveId}#`, `${archiveId}#￿`);
   const [keys, vals] = await Promise.all([req(s.getAllKeys(range)), req(s.getAll(range))]);
-  return new Map(keys.map((k, i) => [String(k).slice(archiveId.length + 1), vals[i]]));
+  return new Map(keys.map((k, i) => [String(k).slice(archiveId.length + 1), fixRecord(vals[i])!]));
 }
 
 /** Forget the archive: session plus every analysis record. Marks are separate and kept. */
@@ -111,7 +121,7 @@ export async function pickWithHandles(): Promise<{ files: File[]; handles: any[]
       multiple: true, types: [{ description: "Takeout zip", accept: { "application/zip": [".zip"] } }],
     });
     return { files: await Promise.all(handles.map((h: any) => h.getFile())), handles };
-  } catch { return null; }           // user cancelled
+  } catch { return null; }           // user canceled
 }
 
 /** Reopen stored handles; must be called from a click if permission needs re-granting. */

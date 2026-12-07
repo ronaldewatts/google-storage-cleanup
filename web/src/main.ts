@@ -9,7 +9,7 @@ import { scan, readDates, attachEntries, META_VERSION, type Photo } from "./take
 import { analyze, fullImage, fromRecord, videoSig, type Analysis } from "./analysis";
 import * as ai from "./ai";
 import * as cache from "./cache";
-import { groupDuplicates, groupBursts } from "./dedup";
+import { groupDuplicates, groupBursts, hamming } from "./dedup";
 import { initSignIn, signOut, fetchQuota, savedAccount, savedQuota, hasConsent, NeedsClick, CLIENT_ID, type Account, type SavedQuota } from "./auth";
 
 interface Item {
@@ -101,7 +101,7 @@ const FILTERS: Record<string, { label: string; grouped?: Kind; fn: (d: Item) => 
   all:        { label: "Everything", fn: () => true },
   marked:     { label: "Queued", fn: d => marked.has(d.idx) && !deleted.has(d.idx) },
   fresh:      { label: "New since last export", fn: d => freshKeys.has(d.key) },
-  favs:       { label: "Favourites", fn: d => d.fav },
+  favs:       { label: "Favorites", fn: d => d.fav },
   kept:       { label: "Kept", fn: d => kept.has(d.idx) },
   deleted:    { label: "Deleted", fn: d => deleted.has(d.idx) },
 };
@@ -109,8 +109,8 @@ const SCREEN_REC = /^RPReplay|screen[ _-]?record/i;
 const CHAT_COPY = /-WA\d{4}|^WhatsApp|^IMG-\d{8}-WA/i;     // WhatsApp's own file names
 const REVIEW_NAV = ["dupe", "bursts", "scenes", "video", "live", "short", "screenrec", "big", "blurry", "screenshot", "dark", "flat",
   "apps", "creations", "unviewed", "archived", "all"];
-// Suggestions never include favourites or kept items. Duplicates are the exception:
-// a favourite stays in its group (as the keeper) so the group still makes sense.
+// Suggestions never include favorites or kept items. Duplicates are the exception:
+// a favorite stays in its group (as the keeper) so the group still makes sense.
 for (const k of REVIEW_NAV) if (k !== "all") {
   const f = FILTERS[k].fn;
   FILTERS[k].fn = FILTERS[k].grouped ? d => !kept.has(d.idx) && f(d) : d => !d.fav && !kept.has(d.idx) && f(d);
@@ -125,9 +125,9 @@ const HINTS: Record<string, string> = {
   marked: `<b>Queued for delete.</b> Click a photo to take it out of the queue.`,
   fresh: `<b>Items in this export that weren't in the one you opened before.</b> Everything else kept its queue, kept and deleted marks.`,
   bursts: `<b>Several shots taken within seconds of each other.</b> The sharpest is the suggested keeper (green);
-        a favourite always is. Click the others to queue them, or <b>Compare side by side</b>.`,
+        a favorite always is. Click the others to queue them, or <b>Compare side by side</b>.`,
   scenes: `<b>Shots of the same scene, found by the optional smart matching</b> — not copies, so look before deleting.
-        The suggested keeper (green) is a favourite, else the one you've viewed most, else the sharpest.`,
+        The suggested keeper (green) is a favorite, else the one you've viewed most, else the sharpest.`,
   live: `<b>iPhone Live Photos: a still plus a short motion clip, stored as one item.</b> Deleting removes both;
         Google Photos on the web can't delete just the motion part. Largest first.`,
   short: `<b>Standalone videos under 3 seconds</b> — usually accidental taps. Live Photos' clips aren't listed here.`,
@@ -137,7 +137,7 @@ const HINTS: Record<string, string> = {
   creations: `Animations, collages and other things Google made from your photos. Deleting them leaves the originals.`,
   unviewed: `<b>Never viewed, by Google's own count.</b> It may not count every view on your phone, so treat this as a hint.`,
   archived: `Items you archived in Google Photos: hidden from the main view, but still using storage.`,
-  favs: `<b>Your favourites.</b> They're never suggested for deleting, and are the keeper in a duplicate group.`,
+  favs: `<b>Your favorites.</b> They're never suggested for deleting, and are the keeper in a duplicate group.`,
   kept: `<b>Items you chose to keep.</b> They're no longer suggested. Open one and choose "Suggest again" to undo.`,
   deleted: `<b>Items moved to Google Photos Trash.</b> They stay there for 30 days and free space once the Trash
         is emptied. If you restored one, click it here to unmark it.`,
@@ -564,7 +564,7 @@ function cellHTML(d: Item, keeper: boolean) {
       <img loading="lazy" src="${d.thumb}" alt="">
       ${keeper ? '<span class="badge keep">Keep</span>' : (tag ? `<span class="badge">${tag}</span>` : "")}
       ${d.counts ? "" : '<span class="nofree" title="Taken before June 2021: uses no storage">free</span>'}
-      ${d.fav ? '<span class="fav" title="Favourite: never suggested">★</span>' : ""}
+      ${d.fav ? '<span class="fav" title="Favorite: never suggested">★</span>' : ""}
       <a class="zoom" href="#/view/${enc(d.key)}" aria-label="Open ${esc(d.name)} full screen">⤢</a>
       <div class="meta">${date} · ${fmt(d.bytes)} · ${d.w ? `${d.w}×${d.h}` : "video"}<br>${esc((d.album || "").slice(0, 22))}</div>
     </div>`;
@@ -821,7 +821,7 @@ function renderViewer() {
   ];
   if (d.live) facts.push(["Live Photo", `Yes — motion clip ${fmt(d.motion)}`]);
   if (d.edited) facts.push(["Edited", "An edited version is stored with it (same item)"]);
-  if (d.fav) facts.push(["Favourite", "Yes — never suggested"]);
+  if (d.fav) facts.push(["Favorite", "Yes — never suggested"]);
   if (d.people.length) facts.push(["People", d.people.map(p => refBtn("fPerson", p, p)).join(", ")]);
   if (d.views != null) facts.push(["Viewed", d.views ? `${d.views.toLocaleString()} time${d.views === 1 ? "" : "s"} (Google's count)` : "Never (Google's count)"]);
   const from_ = d.origin === "app" ? `${d.app} app` : ({ phone: "Phone backup", drive: "Google Drive", creation: "Made by Google", web: "Web upload" } as Record<string, string>)[d.origin];
@@ -835,7 +835,7 @@ function renderViewer() {
   $("vKeepAlways").textContent = kept.has(d.idx) ? "Suggest this again" : "Keep — don't suggest again";
   $("vOpen").hidden = !d.photo.url;
   if (d.photo.url) $("vOpen").href = linkOf(d);
-  // A strip of neighbours, to see where you are and jump.
+  // A strip of neighbors, to see where you are and jump.
   const from = Math.max(0, Math.min(vPos - 4, vList.length - 9));
   $("vStrip").innerHTML = vList.slice(from, from + 9).map((x, i) =>
     `<button type="button" data-vpos="${from + i}" class="${from + i === vPos ? "cur" : marked.has(x.idx) ? "q" : ""}" aria-label="${esc(x.name)}"><img src="${x.thumb}" alt=""></button>`).join("");
@@ -899,12 +899,12 @@ const gidIn = (d: Item, k: Kind) => k === "scene" ? d.scene : k === "burst" ? d.
 // A copy saved by another app or a chat (often recompressed) is never the keeper
 // when the original is there.
 const isCopy = (d: Item) => d.origin === "app" || CHAT_COPY.test(d.name);
-/** Duplicates: a favourite, else an original over an app/chat copy, else the most pixels, else the largest file. */
+/** Duplicates: a favorite, else an original over an app/chat copy, else the most pixels, else the largest file. */
 const keeperFirst = (a: Item, b: Item) => (+b.fav - +a.fav) || (+isCopy(a) - +isCopy(b)) ||
   (b.w * b.h - a.w * a.h) || b.bytes - a.bytes;
-/** Bursts: a favourite, else the sharpest shot (blur = edge variance; higher is sharper). */
+/** Bursts: a favorite, else the sharpest shot (blur = edge variance; higher is sharper). */
 const burstKeeper = (a: Item, b: Item) => (+b.fav - +a.fav) || b.blur - a.blur;
-/** Same scene: a favourite, else the one viewed most (Google's count), else the sharpest. */
+/** Same scene: a favorite, else the one viewed most (Google's count), else the sharpest. */
 const sceneKeeper = (a: Item, b: Item) => (+b.fav - +a.fav) || ((b.views ?? 0) - (a.views ?? 0)) || b.blur - a.blur;
 const KEEPER: Record<Kind, (a: Item, b: Item) => number> = { dupe: keeperFirst, burst: burstKeeper, scene: sceneKeeper };
 const keeperFor = (gid: number) => KEEPER[kindOf(gid)];
@@ -1082,7 +1082,7 @@ function renderSetup(n: number) {
   if (n === 2) {
     $("drop").hidden = loading || !!DATA;
     $("loaded").hidden = loading || !DATA;
-    if (DATA) $("loadedText").textContent = `${DATA.items.length.toLocaleString()} photos and videos analysed` +
+    if (DATA) $("loadedText").textContent = `${DATA.items.length.toLocaleString()} photos and videos analyzed` +
       (session ? ` from ${plural(session.files.length, "file")}` : "") +
       (freshKeys.size ? ` · ${freshKeys.size.toLocaleString()} new since the export before` : "");
   }
@@ -1196,7 +1196,10 @@ function showReview(photos: Photo[], analyses: Map<Photo, Analysis>) {
     });
   }
   // A burst that is already one duplicate group adds nothing; otherwise number it.
-  groupBursts(items).forEach((g, i) => {
+  // Consecutive burst shots must look alike: their 64-bit dhashes differ in at
+  // most 14 bits (unrelated pictures differ in about 32).
+  const alike = (a: Item, b: Item) => !!a.photo.sig && !!b.photo.sig && hamming(a.photo.sig.hash, b.photo.sig.hash) <= 14;
+  groupBursts(items, alike).forEach((g, i) => {
     if (g.every(d => d.dupe != null && d.dupe === g[0].dupe)) return;
     g.forEach(d => d.burst = BURST + i);
   });
@@ -1311,13 +1314,13 @@ $("aiOffBtn").onclick = async () => {
   rendered = ""; renderSmart(); renderNav(); renderOverview();
 };
 
-/** Open zip(s): scan, read dates, analyse (reusing anything already stored), review. */
+/** Open zip(s): scan, read dates, analyze (reusing anything already stored), review. */
 async function load(files: File[], handles?: any[]) {
   files = files.filter(f => f.name.toLowerCase().endsWith(".zip"));
   if (!files.length) return;
   const archiveId = cache.archiveIdOf(files);
   // One archive at a time: a different archive replaces the stored one. It is
-  // usually a newer export of the same library, so what was analysed before is
+  // usually a newer export of the same library, so what was analyzed before is
   // carried over by photo key (only new photos are decoded), and the items that
   // weren't in the old export are remembered as "new". Queue, kept and deleted
   // marks live in localStorage by photo key, so they carry over by themselves.
@@ -1336,7 +1339,7 @@ async function load(files: File[], handles?: any[]) {
     await readDates(r.photos, r.sidecarEntries, (d, t) => progress("Reading dates", `${d.toLocaleString()} of ${t.toLocaleString()}`, 0));
     session = { archiveId, files: files.map(f => ({ name: f.name, size: f.size, lastModified: f.lastModified })),
                 handles: handles ?? (session?.archiveId === archiveId ? session.handles : undefined),
-                photos: r.photos.map(metaOf), analysed: false, savedAt: Date.now(), metaVersion: META_VERSION,
+                photos: r.photos.map(metaOf), analyzed: false, savedAt: Date.now(), metaVersion: META_VERSION,
                 newKeys: prevKeys ? r.photos.filter(p => !p.artifact && !prevKeys!.has(p.key)).map(p => p.key)
                                   : session?.archiveId === archiveId ? session.newKeys : undefined };
     await cache.putSession(session);
@@ -1348,11 +1351,11 @@ async function load(files: File[], handles?: any[]) {
     cache.persist();
     renderSetupBox(2);
 
-    // Album-export copies are the same photo written once per album: never analysed.
+    // Album-export copies are the same photo written once per album: never analyzed.
     const todo = r.photos.filter(p => !p.artifact);
     const t0 = Date.now(); let done = 0;
     const analyses = new Map<Photo, Analysis>();
-    const title = `Analysing ${todo.length.toLocaleString()} photos and videos`;
+    const title = `Analyzing ${todo.length.toLocaleString()} photos and videos`;
     await Promise.all(todo.map(async p => {
       const a = await analyze(p, archiveId);
       if (a) analyses.set(p, a);
@@ -1363,7 +1366,7 @@ async function load(files: File[], handles?: any[]) {
     }));
     progress(title, "Grouping similar photos…", 1);
     await new Promise(res => setTimeout(res, 20));
-    session.analysed = true; session.savedAt = Date.now();
+    session.analyzed = true; session.savedAt = Date.now();
     await cache.putSession(session);
     const failed = todo.length - analyses.size;
     if (failed) console.log(`${failed} images could not be decoded and are not shown`);
@@ -1625,7 +1628,7 @@ $("delExitManual").onclick = () => { delMode = "choose"; renderDel(); };
 $("delToExt").onclick = () => {
   picked = "auto"; localStorage.setItem("pt:method", "auto");
   delMode = "choose"; renderDel();
-  if (ext) runExt(false); else go("#/setup/3");   // a cancelled confirm leaves the choice page, extension picked
+  if (ext) runExt(false); else go("#/setup/3");   // a canceled confirm leaves the choice page, extension picked
 };
 
 function delOpen() {
@@ -1899,7 +1902,7 @@ initSignIn($("gsi"), showAccount).catch(e => ($("gsi").textContent = String(e)))
 // ---- start --------------------------------------------------------------------
 (async () => {
   session = await cache.getSession().catch(() => undefined);
-  if (session?.analysed) await restore(session).catch(e => console.error("restore failed", e));
+  if (session?.analyzed) await restore(session).catch(e => console.error("restore failed", e));
   else if (session) {
     // Interrupted mid-analysis: offer to pick up where it stopped.
     const names = session.files.map(f => f.name).join(", ");

@@ -5,7 +5,7 @@ import type { Photo } from "./takeout";
 // tile differs (catches a pose change in a burst). Every photo is also compared
 // rotated by 90/180/270 degrees, so a copy saved sideways still matches.
 const POP = Array.from({ length: 256 }, (_, i) => { let n = 0; for (let v = i; v; v >>= 1) n += v & 1; return n; });
-const hamming = (a: Uint8Array, b: Uint8Array) => { let d = 0; for (let i = 0; i < 8; i++) d += POP[a[i] ^ b[i]]; return d; };
+export const hamming = (a: Uint8Array, b: Uint8Array) => { let d = 0; for (let i = 0; i < 8; i++) d += POP[a[i] ^ b[i]]; return d; };
 
 class UF {
   p: Int32Array;
@@ -15,7 +15,7 @@ class UF {
 }
 
 const N = 64;
-/** The 64x64 grey map turned clockwise r quarter-turns. The map is the whole
+/** The 64x64 gray map turned clockwise r quarter-turns. The map is the whole
  *  image squeezed to a square, so turning it equals squeezing the turned image. */
 function rotate(g: Uint8Array, r: number): Uint8Array {
   if (r === 0) return g;
@@ -43,7 +43,7 @@ function hashOf(g: Uint8Array): Uint8Array {
   return out;
 }
 
-function normalised(g: Uint8Array): Float32Array {
+function normalized(g: Uint8Array): Float32Array {
   let m = 0; for (const v of g) m += v; m /= g.length;
   return Float32Array.from(g, v => v - m);
 }
@@ -63,9 +63,9 @@ function worstTile(a: Float32Array, b: Float32Array): number {
  */
 export function groupDuplicates(all: Photo[], compatible: (a: Photo, b: Photo) => boolean = () => true,
                                 dist = 4, thresh = 18): Photo[][] {
-  const ps = all.filter(p => p.sig && p.sig.grey.length === N * N && !p.artifact);
+  const ps = all.filter(p => p.sig && p.sig.gray.length === N * N && !p.artifact);
   const n = ps.length;
-  const maps = ps.map(p => [0, 1, 2, 3].map(r => rotate(p.sig!.grey, r)));
+  const maps = ps.map(p => [0, 1, 2, 3].map(r => rotate(p.sig!.gray, r)));
   const hashes = maps.map(m => m.map(hashOf));
   // Featureless images (blank / solid) are not meaningful duplicates of each other.
   const usable = hashes.map(h => { let ones = 0; for (const v of h[0]) ones += POP[v]; return ones >= 12 && ones <= 52; });
@@ -99,7 +99,7 @@ export function groupDuplicates(all: Photo[], compatible: (a: Photo, b: Photo) =
   const groups: Photo[][] = [];
   for (const members of coarse.values()) {
     if (members.length < 2) continue;
-    const norm = members.map(i => maps[i].map(normalised));
+    const norm = members.map(i => maps[i].map(normalized));
     const sub = new UF(members.length);
     for (let a = 0; a < members.length; a++) for (let b = a + 1; b < members.length; b++) {
       if (!compatible(ps[members[a]], ps[members[b]])) continue;
@@ -115,16 +115,20 @@ export function groupDuplicates(all: Photo[], compatible: (a: Photo, b: Photo) =
 }
 
 /**
- * Bursts: photos taken within `gap` seconds of the one before, at the same
- * dimensions — several tries at one shot. Only runs of 3 or more count.
+ * Bursts: several tries at one shot — photos taken within `gap` seconds of the
+ * one before, at the same dimensions, that also look like it (`similar`).
+ * Timing alone isn't enough: two quick shots of different framings (the subject
+ * turned, the phone moved) are separate photos, not a burst. Only runs of 3 or
+ * more count; a dissimilar shot ends the run.
  */
-export function groupBursts<T extends { ts?: number; w: number; h: number; video: boolean }>(items: T[], gap = 2): T[][] {
+export function groupBursts<T extends { ts?: number; w: number; h: number; video: boolean }>(
+  items: T[], similar: (a: T, b: T) => boolean, gap = 2): T[][] {
   const ps = items.filter(d => d.ts && !d.video).sort((a, b) => a.ts! - b.ts!);
   const out: T[][] = [];
   let run: T[] = [];
   for (const d of ps) {
     const prev = run[run.length - 1];
-    if (prev && d.ts! - prev.ts! <= gap && d.w * d.h === prev.w * prev.h) run.push(d);
+    if (prev && d.ts! - prev.ts! <= gap && d.w * d.h === prev.w * prev.h && similar(prev, d)) run.push(d);
     else { if (run.length >= 3) out.push(run); run = [d]; }
   }
   if (run.length >= 3) out.push(run);

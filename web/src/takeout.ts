@@ -31,8 +31,8 @@ export interface Meta {
 /** Bump when readDates learns to read more, so stored sessions get re-read. */
 export const META_VERSION = 1;
 
-/** Perceptual signature: 64-bit dhash plus a 64x64 greyscale map. */
-export interface Sig { hash: Uint8Array; grey: Uint8Array }
+/** Perceptual signature: 64-bit dhash plus a 64x64 grayscale map. */
+export interface Sig { hash: Uint8Array; gray: Uint8Array }
 
 const IMG = /\.(jpe?g|png|gif|webp|heic|heif|avif|bmp|tiff?)$/i;
 const VID = /\.(mp4|mov|m4v|avi|mkv|3gp|mpe?g|webm)$/i;
