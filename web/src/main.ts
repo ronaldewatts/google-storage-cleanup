@@ -951,9 +951,13 @@ function renderDel() {
   note.textContent = ext ? `✓ Extension installed (version ${ext.version})` : "Not installed yet — about 2 minutes to set up";
   const todo = todoOf();
   const method = methodOf();
+  // Skipped items (a failed attempt) are left out of a run; once only they remain, offer a retry.
+  const retry = method === "auto" && !!ext && !todo.length && skipped.size > 0;
   $("delStart").textContent = method === "manual" ? "Start the checklist"
-    : ext ? `Delete ${todo.length.toLocaleString()} automatically` : "Set up the extension";
-  $("delStart").disabled = method === "auto" && !!ext && !todo.length;
+    : !ext ? "Set up the extension"
+    : retry ? `Try the ${plural(skipped.size, "skipped item")} again`
+    : `Delete ${todo.length.toLocaleString()} automatically`;
+  $("delStart").disabled = method === "auto" && !!ext && !todo.length && !retry;
   // Mid-checklist, switching to the extension must not need a trip back to the start.
   $("delToExt").hidden = ext ? !todo.length : false;
   $("delToExt").textContent = ext ? `Let the extension do the remaining ${todo.length.toLocaleString()}` : "Set up the extension instead";
@@ -961,7 +965,7 @@ function renderDel() {
   $("extTest").disabled = !todo.length;
   $("extResult").hidden = !extStatus || delMode !== "choose";
   $("extResult").textContent = extStatus;
-  $("extResult").classList.toggle("ok", extStatus.startsWith("Test passed") || extStatus.startsWith("Finished"));
+  $("extResult").classList.toggle("ok", extStatus.startsWith("Test passed") || (extStatus.startsWith("Finished") && !extStatus.includes("skipped")));
   $("extStatus").textContent = delMode === "auto" ? `· ${extStatus}` : "";
   const isPaused = extPaused || (fallbackPaused && !extPort);
   $("runTitle").textContent = extDry ? "Testing on 3 — nothing is deleted" : isPaused ? "Paused" : pausePending ? "Pausing…" : "Deleting automatically";
@@ -1017,7 +1021,11 @@ for (const b of document.querySelectorAll<HTMLElement>(".method")) b.onclick = (
   picked = b.dataset.m as any; localStorage.setItem("pt:method", picked!); renderDel();
 };
 $("delStart").onclick = () => {
-  if (methodOf() === "auto") return ext ? runExt(false) : go("#/setup/3");
+  if (methodOf() === "auto") {
+    if (!ext) return go("#/setup/3");
+    if (!todoOf().length) skipped.clear();          // the retry offered above
+    return runExt(false);
+  }
   delMode = "manual"; extStatus = "";
   delPos = Math.max(0, nextOpen(queue(), 0));
   delOpen();                                       // the click lets the window open

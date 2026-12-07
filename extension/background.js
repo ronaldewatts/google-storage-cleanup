@@ -100,7 +100,13 @@ function load(tabId, url) {
  */
 async function trashHere(id, dryRun) {
   const sleep = ms => new Promise(r => setTimeout(r, ms));
-  const visible = el => !!el && el.offsetParent !== null;
+  // Not offsetParent: it is null for position:fixed elements, which is how
+  // Google's confirmation dialog is laid out, so the dialog looked hidden.
+  const visible = el => {
+    if (!el || !el.isConnected || !el.getClientRects().length) return false;
+    const s = getComputedStyle(el);
+    return s.visibility !== "hidden" && s.display !== "none" && +s.opacity !== 0;
+  };
   async function waitFor(fn, ms) {
     for (const end = Date.now() + ms; Date.now() < end; await sleep(150)) {
       const v = fn(); if (v) return v;
@@ -117,14 +123,17 @@ async function trashHere(id, dryRun) {
   if (dryRun) return { status: "checked" };
 
   trashBtn.click();
+  // The confirm button says "Move to trash" (or "bin" in some locales); look in
+  // dialogs first, then anywhere on the page, never the toolbar button itself.
+  const label = b => `${b.textContent || ""} ${b.getAttribute("aria-label") || ""}`;
+  const isConfirm = b => b !== trashBtn && visible(b) && /move to (trash|bin)/i.test(label(b));
   const confirm = await waitFor(() => {
-    for (const d of document.querySelectorAll('[role="dialog"], [role="alertdialog"]')) {
-      if (!visible(d)) continue;
-      const b = [...d.querySelectorAll("button")].find(b => /move to trash/i.test(b.textContent || ""));
+    for (const d of document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"]')) {
+      const b = [...d.querySelectorAll('button, [role="button"]')].find(isConfirm);
       if (b) return b;
     }
-    return null;
-  }, 6000);
+    return [...document.querySelectorAll('button, [role="button"]')].find(isConfirm) || null;
+  }, 8000);
   if (!confirm) return { status: "failed", reason: "no confirmation dialog appeared" };
   confirm.click();
 
