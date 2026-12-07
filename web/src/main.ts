@@ -175,7 +175,7 @@ function markSeen(idx: number) {
   clearTimeout(seenTimer);
   seenTimer = window.setTimeout(() => {
     localStorage.setItem(store("seen"), JSON.stringify(toKeys(seen)));
-    renderNav(); if (!$("pReview").hidden) renderSummary();
+    if (!$("pReview").hidden) renderSummary();
   }, 700);
 }
 const seenIO = new IntersectionObserver(es => {
@@ -246,16 +246,12 @@ function renderNav() {
   if (DATA) {
     const counts: Record<string, number> = {};
     const keys = [...REVIEW_NAV, ...LIST_NAV];
-    const done: Record<string, number> = {};
-    for (const k of keys) counts[k] = done[k] = 0;
+    for (const k of keys) counts[k] = 0;
     const oc = onlyCountsOn();
     for (const d of DATA.items) {
       if ((oc && !d.counts) || !refineMatches(d)) continue;
-      const r = reviewed(d);
-      for (const k of keys) if (FILTERS[k].fn(d)) { counts[k]++; if (r) done[k]++; }
+      for (const k of keys) if (FILTERS[k].fn(d)) counts[k]++;
     }
-    // A thin line under each category: how much of it you've looked through.
-    const prog = (k: string) => counts[k] ? `<i class="navp" style="width:${(100 * done[k] / counts[k]).toFixed(1)}%"></i>` : "";
     // Empty categories are left out to keep the list short (Duplicates and Everything always show).
     const showK = (k: string) => counts[k] > 0 || k === "dupe" || k === "all" || k === "marked" || cur === `#/review/${k}`;
     // The top group: where you are, what's waiting to be deleted, and setup.
@@ -264,7 +260,7 @@ function renderNav() {
     html += `<a class="navl" href="#/delete"${cur.startsWith("#/delete") ? ' aria-current="page"' : ""}><span>Delete queue</span>` +
       `<span class="qbadge${left ? " on" : ""}">${left.toLocaleString()}</span></a>`;
     html += setupLink();
-    html += `<p class="navh">Review</p>` + REVIEW_NAV.filter(showK).map(k => link(`#/review/${k}`, FILTERS[k].label, counts[k].toLocaleString(), prog(k))).join("");
+    html += `<p class="navh">Review</p>` + REVIEW_NAV.filter(showK).map(k => link(`#/review/${k}`, FILTERS[k].label, counts[k].toLocaleString())).join("");
     html += `<p class="navh">Your lists</p>` + LIST_NAV.filter(showK).map(k => link(`#/review/${k}`, FILTERS[k].label, counts[k].toLocaleString())).join("");
   }
   if (!DATA) html += setupLink();

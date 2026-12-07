@@ -355,9 +355,6 @@ dt{color:var(--dim)} dd{margin:0; text-align:right}
   .ptop{position:static}
 }
 
-/* review progress under each category */
-.navl{position:relative}
-.navp{position:absolute; left:10px; bottom:3px; height:2px; max-width:calc(100% - 20px); background:var(--accent, #5b9cff); opacity:.55; border-radius:1px}
 /* refine row */
 #q{background:#0f1216; color:var(--ink); border:1px solid var(--line); border-radius:8px; padding:7px 10px; min-width:240px; font:inherit; font-size:13.5px}
 #q.active, .filters select.active{border-color:#5b9cff}
