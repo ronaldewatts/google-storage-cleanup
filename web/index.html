@@ -30,8 +30,7 @@
         <button class="link" id="signOut">Sign out</button>
       </div>
     </div>
-    <p class="stat"><a href="./privacy.html" target="_blank">Privacy</a> ·
-      <a href="https://github.com/ronaldewatts/google-storage-cleanup" target="_blank" rel="noopener">Source</a>
+    <p class="stat"><a href="./privacy.html" target="_blank">Privacy</a>
       <span id="startOverWrap" hidden> · <button class="link" id="startOver" title="Forget this export and open a different one">Start over</button></span></p>
   </div>
 </nav>
@@ -190,7 +189,8 @@
           <p><b>Checklist</b> <span class="stat"><kbd>Enter</kbd> open · click the trash icon in Google Photos · <kbd>D</kbd> deleted ·
             <kbd>S</kbd> skip · <kbd>K</kbd> keep · <kbd>U</kbd> undo · <kbd>↑</kbd><kbd>↓</kbd> move</span></p>
           <label class="check"><input type="checkbox" id="delAuto" checked> Open the next one automatically</label>
-          <button class="btn" id="delExitManual">Done</button>
+          <button class="btn primary" id="delToExt">Use the extension instead</button>
+          <button class="btn" id="delExitManual" title="Back to choosing how to delete">Stop checklist</button>
         </div>
         <div id="delCard">
           <img id="delThumb" alt="">

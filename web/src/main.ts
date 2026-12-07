@@ -954,6 +954,9 @@ function renderDel() {
   $("delStart").textContent = method === "manual" ? "Start the checklist"
     : ext ? `Delete ${todo.length.toLocaleString()} automatically` : "Set up the extension";
   $("delStart").disabled = method === "auto" && !!ext && !todo.length;
+  // Mid-checklist, switching to the extension must not need a trip back to the start.
+  $("delToExt").hidden = ext ? !todo.length : false;
+  $("delToExt").textContent = ext ? `Let the extension do the remaining ${todo.length.toLocaleString()}` : "Set up the extension instead";
   $("extTest").hidden = !(method === "auto" && ext);
   $("extTest").disabled = !todo.length;
   $("extResult").hidden = !extStatus || delMode !== "choose";
@@ -1022,6 +1025,11 @@ $("delStart").onclick = () => {
 // "Back to review" is the same step as the browser's Back when that's where we came from.
 $("delBack").addEventListener("click", (e: MouseEvent) => { if (delFromApp) { e.preventDefault(); history.back(); } });
 $("delExitManual").onclick = () => { delMode = "choose"; renderDel(); };
+$("delToExt").onclick = () => {
+  picked = "auto"; localStorage.setItem("pt:method", "auto");
+  delMode = "choose"; renderDel();
+  if (ext) runExt(false); else go("#/setup/3");   // a cancelled confirm leaves the choice page, extension picked
+};
 
 function delOpen() {
   const d = queue()[delPos]; if (!d) return;
