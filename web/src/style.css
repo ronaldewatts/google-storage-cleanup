@@ -128,11 +128,14 @@ h1 .opt{font-size:14px; font-weight:500; color:var(--dim); letter-spacing:0; ver
 .ptop h1{font-size:26px; margin:0}
 .ptop .stat{margin:0}
 .filters{gap:16px}
-.pbody{padding:20px 40px 110px}
-@media (max-width:700px){ .ptop{padding:14px 18px 10px} .pbody{padding:16px 18px 110px} }
-#queueChip{position:fixed; right:24px; bottom:20px; z-index:6; background:var(--sel); border:1px solid #34507a;
-  border-radius:14px; padding:8px 8px 8px 18px; display:flex; align-items:center; gap:14px; font-size:14px;
-  box-shadow:0 8px 30px rgba(0,0,0,.4)}
+.pbody{padding:20px 40px 40px}
+@media (max-width:700px){ .ptop{padding:14px 18px 10px} .pbody{padding:16px 18px 30px} }
+/* Always in the review header, so the way to the queue never has to be found. */
+#queueBtn{display:inline-flex; align-items:center; gap:8px; white-space:nowrap}
+#queueBtn b{background:rgba(255,255,255,.14); border-radius:999px; padding:0 8px; min-width:22px; text-align:center}
+#queueBtn.primary b{background:rgba(0,0,0,.18)}
+.qsize{font-weight:400; opacity:.8}
+.qsize:empty{display:none}
 
 #grid{display:grid; gap:10px; grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
 .group{margin-bottom:26px}
@@ -145,20 +148,17 @@ h1 .opt{font-size:14px; font-weight:500; color:var(--dim); letter-spacing:0; ver
 .cell.keeper{border-color:var(--keep)}
 .cell.pending{border-color:var(--queue)}
 .cell.pending img{opacity:.35}
-.cell.pending::before, .cell.exported::before, .cell.deleted::before{
+.cell.pending::before, .cell.deleted::before{
   position:absolute; bottom:6px; left:6px; z-index:2; font-size:10.5px; font-weight:700;
   padding:2px 7px; border-radius:6px; letter-spacing:.3px}
 .cell.pending::before{content:"Queued"; background:var(--queue); color:#1a0c05}
-.cell.exported{border-color:#6b7a52; opacity:.75}
-.cell.exported img{opacity:.4; filter:grayscale(.7)}
-.cell.exported::before{content:"✓ Exported"; background:rgba(0,0,0,.8); color:#c9e07a}
 .cell.deleted{border-color:#2f6b47; opacity:.6}
 .cell.deleted img{opacity:.3; filter:grayscale(1)}
 .cell.deleted::before{content:"✓ Deleted"; background:rgba(0,0,0,.8); color:var(--keep)}
 .meta{position:absolute; left:0; right:0; bottom:0; padding:16px 7px 5px; font-size:11px; color:#cfd6df; line-height:1.3;
   background:linear-gradient(transparent,rgba(0,0,0,.85)); opacity:0; transition:opacity .12s}
 .cell:hover .meta{opacity:1}
-.cell.pending:hover .meta, .cell.exported:hover .meta, .cell.deleted:hover .meta{opacity:0}
+.cell.pending:hover .meta, .cell.deleted:hover .meta{opacity:0}
 .badge{position:absolute; top:6px; left:6px; font-size:10.5px; font-weight:700; padding:2px 7px; border-radius:6px;
   background:rgba(0,0,0,.75); color:var(--warn)}
 .badge.keep{background:var(--keep); color:#04150b}
@@ -283,7 +283,6 @@ dt{color:var(--dim)} dd{margin:0; text-align:right}
   #sideNav{flex-basis:100%; order:3; display:flex; gap:4px; overflow-x:auto; padding-bottom:2px}
   .navh{display:none}
   .navl{flex:none; white-space:nowrap; min-height:36px}
-  #queueChip{left:12px; right:12px; bottom:12px; justify-content:space-between}
   .vside{max-height:45vh}
   .ptop{position:static}
 }

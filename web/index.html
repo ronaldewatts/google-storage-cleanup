@@ -115,8 +115,7 @@
         <div class="grow"><h1 id="rTitle">Duplicates</h1><p class="stat" id="summary"></p></div>
         <button class="btn" id="autoDupes" hidden>Queue all suggestions</button>
         <button class="btn" id="clearAll">Clear queue</button>
-        <button class="btn" id="exportNew" hidden>Export new only</button>
-        <button class="btn" id="export" title="Download the queued items as a text list">Export list</button>
+        <a class="btn" id="queueBtn" href="#/delete" title="Review the queue and delete">Delete queue <b id="queueN">0</b><span class="qsize" id="markSize"></span></a>
       </div>
       <div class="row filters">
         <label class="check" id="onlyCountsWrap"><input type="checkbox" id="onlyCounts" checked> Only items that use storage</label>
@@ -132,10 +131,6 @@
       <div id="groups"></div>
       <div id="sentinel"></div>
       <div class="empty" id="empty" hidden>Nothing matches this filter.</div>
-    </div>
-    <div id="queueChip" hidden>
-      <span><b id="queueN">0</b> in delete queue <span class="stat" id="markSize"></span> <span class="stat" id="expState"></span></span>
-      <a class="btn primary" href="#/delete">Open queue</a>
     </div>
   </section>
 

@@ -28,14 +28,12 @@ const FREE_BEFORE = Date.UTC(2021, 5, 1) / 1000;
 let DATA: { items: Item[]; blur_p10: number } | null = null;
 let quota: Quota | null = null;
 let view: Item[] = [], groups: Group[] = [], shown = 0, gshown = 0;
-// The delete queue ("marked") and export history are stored by photo identity
+// The delete queue ("marked") and deleted state are stored by photo identity
 // (CRC32:size of the file, which is what the zip records), never by array
 // position, and per Google account, so two accounts in one browser never mix.
 const marked = new Set<number>();
-const exported = new Set<number>();
 // Confirmed deleted in Google Photos by the user (or the deleter extension).
 const deleted = new Set<number>();
-let exportRuns = 0;
 let byIdx = new Map<number, Item>();
 let byKey = new Map<string, Item>();
 let account: Account | null = savedAccount();
@@ -59,21 +57,18 @@ const FILTERS: Record<string, { label: string; grouped?: boolean; fn: (d: Item) 
   dark:       { label: "Too dark", fn: d => !d.video && d.mean < 42 },
   flat:       { label: "Documents & blank", fn: d => !d.video && d.std < 22 },
   all:        { label: "Everything", fn: () => true },
-  marked:     { label: "Queued, not exported", fn: d => marked.has(d.idx) && !exported.has(d.idx) && !deleted.has(d.idx) },
-  exported:   { label: "Exported", fn: d => exported.has(d.idx) },
+  marked:     { label: "Queued", fn: d => marked.has(d.idx) && !deleted.has(d.idx) },
   deleted:    { label: "Deleted", fn: d => deleted.has(d.idx) },
 };
 const REVIEW_NAV = ["dupe", "video", "big", "blurry", "screenshot", "dark", "flat", "all"];
-const LIST_NAV = ["marked", "exported", "deleted"];
+const LIST_NAV = ["marked", "deleted"];
 const HINTS: Record<string, string> = {
   dupe: `<b>Each group is photos that look alike — check before deleting.</b> They are matched by
         visual similarity, so a group can hold genuinely different shots. The green photo is the largest
         file and the suggested keeper. Click a photo to queue it, <b>⤢</b> to see it full screen, or
         <b>Compare side by side</b> to go through a group copy by copy.`,
   blurry: `The softest 10% <b>by measurement, not by verdict</b> — the sharpest ones here may be fine. Worst first.`,
-  marked: `<b>Queued for delete, not yet on any exported list.</b> Click a photo to take it out of the queue.`,
-  exported: `<b>Already written to an exported list.</b> This history lives only in this browser.
-        <button class="link" id="forget">Forget export history</button>`,
+  marked: `<b>Queued for delete.</b> Click a photo to take it out of the queue.`,
   deleted: `<b>Items moved to Google Photos Trash.</b> They stay there for 60 days and free space once the Trash
         is emptied. If you restored one, click it here to unmark it.`,
   all: `Everything in the library, largest first.`,
@@ -91,12 +86,8 @@ const store = (name: string) => `${account?.email ?? "anon"}:${name}`;
 const toKeys = (s: Set<number>) => [...s].map(i => byIdx.get(i)?.key).filter(Boolean);
 const save = () => localStorage.setItem(store("marked"), JSON.stringify(toKeys(marked)));
 const saveDeleted = () => localStorage.setItem(store("deleted"), JSON.stringify(toKeys(deleted)));
-const saveExported = () => {
-  localStorage.setItem(store("exported"), JSON.stringify(toKeys(exported)));
-  localStorage.setItem(store("exportRuns"), String(exportRuns));
-};
 function hydrate() {
-  marked.clear(); exported.clear(); deleted.clear();
+  marked.clear(); deleted.clear();
   if (!DATA) return;
   const load = (name: string, into: Set<number>) => {
     let raw: string[];
@@ -104,9 +95,9 @@ function hydrate() {
     for (const k of raw) { const d = byKey.get(k); if (d) into.add(d.idx); }
   };
   load("marked", marked);
-  load("exported", exported);
   load("deleted", deleted);
-  exportRuns = +(localStorage.getItem(store("exportRuns")) || 0);
+  // The exported-list feature was removed; drop its leftover history.
+  localStorage.removeItem(store("exported")); localStorage.removeItem(store("exportRuns"));
 }
 function toggleQueue(idx: number, on = !marked.has(idx)) {
   on ? marked.add(idx) : marked.delete(idx);
@@ -172,10 +163,10 @@ const SORTS: Record<string, string> = {
 // Local time, not UTC: a photo taken at 9pm on the 31st should not land in the next month.
 const ymOf = (d: Item) => { const t = new Date(d.ts! * 1000); return [t.getFullYear(), t.getMonth()]; };
 
-const stateOf = (idx: number) => deleted.has(idx) ? "deleted" : exported.has(idx) ? "exported" : (marked.has(idx) ? "pending" : "");
+const stateOf = (idx: number) => deleted.has(idx) ? "deleted" : marked.has(idx) ? "pending" : "";
 function paint(idx: number) {
   for (const el of document.querySelectorAll(`.cell[data-idx="${idx}"]`)) {
-    el.classList.remove("pending", "exported", "deleted");
+    el.classList.remove("pending", "deleted");
     const s = stateOf(idx);
     if (s) el.classList.add(s);
   }
@@ -209,12 +200,10 @@ function updateCounts() {
     nLeft++;
     if (d.counts) real += d.bytes;
   }
-  $("queueChip").hidden = !nLeft;
+  $("queueBtn").classList.toggle("primary", nLeft > 0);
   $("queueN").textContent = nLeft.toLocaleString();
-  $("markSize").textContent = `· frees ${fmt(real)}`;
-  const pending = [...marked].filter(i => !exported.has(i) && !deleted.has(i)).length;
-  $("expState").textContent = exported.size && pending ? `· ${pending.toLocaleString()} not exported yet` : "";
-  $("exportNew").hidden = !(exported.size && pending);
+  $("markSize").textContent = nLeft ? `· ${fmt(real)}` : "";
+  $("clearAll").hidden = !nLeft;
 
   // A byte count means little without knowing what it does to the 15 GB ceiling.
   const q = quota, proj = $("projection");
@@ -356,19 +345,9 @@ $("autoDupes").onclick = () => {
   paintAll(); save(); updateCounts();
 };
 $("clearAll").onclick = () => {
-  if (!confirm(`Take all ${marked.size} items out of the delete queue?\n\nThis does NOT forget what you have already exported.`)) return;
+  if (!confirm(`Take all ${marked.size} items out of the delete queue?`)) return;
   marked.clear(); paintAll(); save(); updateCounts();
 };
-const why = (n: number) => `Forget that ${n} item${n === 1 ? " was" : "s were"} exported?\n\n` +
-  `This only clears this browser's record of what you exported. It does not ` +
-  `un-delete anything, does not change your queue, and does not touch the ` +
-  `.txt files already downloaded.`;
-document.addEventListener("click", e => {
-  if ((e.target as HTMLElement).id !== "forget") return;
-  if (!confirm(why(exported.size))) return;
-  exported.clear(); exportRuns = 0; saveExported();
-  applyFilter(); updateCounts();
-});
 $("onlyCounts").addEventListener("change", () => { applyFilter(); updateCounts(); });
 for (const id of ["year", "month", "sort"]) {
   $(id).addEventListener("change", (e: Event) => {
@@ -380,48 +359,6 @@ for (const id of ["year", "month", "sort"]) {
 }
 new IntersectionObserver(es => { if (es[0].isIntersecting) renderMore(); }).observe($("sentinel"));
 
-function runExport(onlyNew: boolean) {
-  const rows = DATA!.items.filter(d => marked.has(d.idx) && (!onlyNew || !exported.has(d.idx)));
-  if (!rows.length) { alert("Nothing to export."); return; }
-  let real = 0, free = 0;
-  rows.forEach(d => d.counts ? real += d.bytes : free += d.bytes);
-  const byDate: Record<string, Item[]> = {};
-  for (const d of rows) {
-    const k = d.ts ? new Date(d.ts * 1000).toISOString().slice(0, 10) : "unknown-date";
-    (byDate[k] ||= []).push(d);
-  }
-  const dates = Object.keys(byDate).sort();
-  const lines = [
-    "# Google Photos deletion list",
-    `# export #${exportRuns + 1} — ` + new Date().toISOString(),
-    onlyNew ? "# CONTAINS ONLY items not included in any previous export."
-      : (exported.size ? "# FULL list of everything currently queued, including items exported before." : "#"),
-    `# ${rows.length} items across ${dates.length} dates`,
-    `# ${fmt(real)} actually reclaimable` + (free ? `  (plus ${fmt(free)} of pre-2021 items that free nothing)` : ""),
-    "#",
-    "# Each line has the item's Google Photos link where the Takeout recorded one.",
-    "# Deleted items sit in Photos Trash for 60 days.",
-    "#",
-    "# Nothing has been deleted by this list.",
-    "",
-  ];
-  for (const date of dates) {
-    const its = byDate[date];
-    lines.push(`## ${date}  —  ${its.length} file${its.length > 1 ? "s" : ""}, ${fmt(its.reduce((a, d) => a + d.bytes, 0))}`);
-    its.forEach(d => lines.push(`   ${d.name}${d.counts ? "" : "   [frees nothing]"}${d.photo.url ? "   " + d.photo.url : ""}`));
-    lines.push("");
-  }
-  exportRuns++;
-  rows.forEach(d => exported.add(d.idx));
-  saveExported();
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/plain" }));
-  a.download = `photos-to-delete-${String(exportRuns).padStart(2, "0")}.txt`;
-  a.click();
-  paintAll(); updateCounts();
-}
-$("export").onclick = () => runExport(false);
-$("exportNew").onclick = () => runExport(true);
 
 // ---- full-size media (shared by both viewers) ----------------------------------------
 interface Slot { img: HTMLImageElement; vid?: HTMLVideoElement; wait: HTMLElement; stage: HTMLElement; token: number; url: string }

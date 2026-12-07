@@ -60,7 +60,7 @@ delete it afterwards so it isn't deployed).
 - `main.ts` — the whole UI: a sidebar shell and hash routes so the browser's
   Back button always works (`#/setup/1-3`, `#/review/<filter>`, `#/view/<key>`,
   `#/compare/<group>[/<key>]`, `#/delete`). Viewers step with `replaceState`, so
-  one Back returns to the grid. Queue ("marked")/export/deleted state lives in
+  one Back returns to the grid. Queue ("marked")/deleted state lives in
   localStorage per account, by photo key. The delete page chooses extension or
   checklist, then shows progress on the same page.
 
