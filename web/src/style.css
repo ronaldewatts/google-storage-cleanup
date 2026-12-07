@@ -239,7 +239,8 @@ h1 .opt{font-size:14px; font-weight:500; color:var(--dim); letter-spacing:0; ver
 .drow.done .dst{color:var(--keep)}
 .drow.work .dst{color:var(--accent)}
 .drow.skip .dst{color:var(--warn)}
-.dline{padding:6px 20px; border-bottom:1px dashed var(--warn); color:var(--warn); font-size:12.5px}
+.frees{font-size:14px; color:var(--ink2)}
+.frees b{color:var(--ink)}
 
 /* ---- full-screen viewers (their own routes, so Back closes them) ---- */
 .full{position:fixed; inset:0; z-index:100; background:#050608; display:flex}

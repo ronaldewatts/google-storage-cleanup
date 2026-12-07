@@ -32,10 +32,11 @@ chrome.runtime.onConnectExternal.addListener(port => {
   // The Photo Triage tab that started the run: the work tab opens beside it and
   // focus returns to it when the run ends.
   const app = port.sender?.tab;
-  // It works in the background so the person can watch progress in the app.
-  const workTab = () => chrome.tabs.create({ url: "about:blank", active: !app,
+  // It must be the active tab: Chrome throttles background tabs and Google's
+  // trash dialogs then never complete (tried in 0.2.6).
+  const workTab = () => chrome.tabs.create({ url: "about:blank", active: true,
     ...(app ? { windowId: app.windowId, index: app.index + 1 } : {}) }).catch(() =>
-    chrome.tabs.create({ url: "about:blank", active: false }));
+    chrome.tabs.create({ url: "about:blank", active: true }));
   const backToApp = async () => {
     if (app?.id == null) return;
     await chrome.tabs.update(app.id, { active: true }).catch(() => {});
@@ -78,18 +79,7 @@ chrome.runtime.onConnectExternal.addListener(port => {
         if (!(await chrome.tabs.get(tabId).catch(() => null)))
           tabId = (await workTab()).id;
         send({ type: "item", key: it.key, status: "working" });
-        let result = await attempt(it, dryRun);
-        // Chrome throttles background tabs (timers, animation frames), which can
-        // stall Google's dialogs. A failure gets one more try with the tab in
-        // front, then focus goes straight back to the app. Reloading the item is
-        // safe: a photo already moved to Trash still opens, and "not found" stops
-        // before anything is pressed.
-        if (result?.status === "failed" && app && !stop
-            && !/tab was closed/.test(result.reason || "")) {
-          await chrome.tabs.update(tabId, { active: true }).catch(() => {});
-          result = await attempt(it, dryRun);
-          await backToApp();
-        }
+        const result = await attempt(it, dryRun);
         send({ type: "item", key: it.key, ...result });
         // A person-like pace; also gives Google's page time to settle.
         await sleep(600);

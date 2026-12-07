@@ -920,12 +920,17 @@ let picked = localStorage.getItem("pt:method") as "auto" | "manual" | null;
 const methodOf = () => picked ?? (ext ? "auto" : "manual");
 let extWorking = "";      // key of the item the extension is on
 
+// Items trashed during this visit to the delete page: they stay listed (as
+// Trashed) so progress and Undo make sense; earlier ones are left out.
+const doneHere = new Set<number>();
+const markDeleted = (d: Item) => { deleted.add(d.idx); doneHere.add(d.idx); };
+
 /** Queued items, largest first. `all` ignores the include-free toggle. */
 function queue(all = false): Item[] {
   if (!DATA) return [];
   const free = !all && !$("delFree").checked;
   return DATA.items
-    .filter(d => (marked.has(d.idx) || deleted.has(d.idx)) && (!free || d.counts))
+    .filter(d => (deleted.has(d.idx) ? doneHere.has(d.idx) : marked.has(d.idx)) && (!free || d.counts))
     .sort((a, b) => b.bytes - a.bytes);
 }
 // authuser makes Google open the item in the signed-in account even when the
@@ -943,6 +948,7 @@ function nextOpen(q: Item[], from: number, dir = 1): number {
 
 function openDel() {
   if (!DATA) return;
+  if (!extPort && delMode !== "manual") doneHere.clear();   // a fresh visit: what's trashed is gone
   if (delMode !== "manual") delPos = Math.max(0, nextOpen(queue(), 0));
   renderDel();
   // Check again each time: it may have been installed, updated or removed meanwhile.
@@ -1021,25 +1027,24 @@ function renderDel() {
     $("delCard").classList.toggle("done", done);
   }
 
-  // Queue, with a line where the running total passes 80% of the space.
-  let run = 0, line = false, n80 = 0;
   $("delEmpty").hidden = !!q.length;
   $("delList").innerHTML = q.map((x, i) => {
-    run += x.counts ? x.bytes : 0;
-    const pct = total ? Math.round(100 * run / total) : 0;
     const st = deleted.has(x.idx) ? ["done", "Trashed"] : x.key === extWorking ? ["work", "Working…"]
       : skipped.has(x.idx) ? ["skip", "Skipped"] : ["", delMode === "auto" ? "Waiting" : ""];
     const date = x.ts ? new Date(x.ts * 1000).toLocaleDateString(undefined, { month: "short", year: "numeric" }) : "";
-    let h = `<div class="drow ${st[0]}${delMode === "manual" && i === delPos ? " cur" : ""}" data-i="${i}">
+    return `<div class="drow ${st[0]}${delMode === "manual" && i === delPos ? " cur" : ""}" data-i="${i}">
       <img loading="lazy" src="${x.thumb}" alt=""><span class="dname">${esc(x.name)}</span>
       <span class="stat">${date}</span><span class="stat dsize">${fmt(x.bytes)}</span><span class="dst">${st[1]}</span></div>`;
-    if (!line && pct >= 80 && i < q.length - 1) {
-      line = true; n80 = i + 1;
-      h += `<div class="dline">The ${plural(i + 1, "item")} above hold 80% of the space</div>`;
-    }
-    return h;
   }).join("");
-  $("del80").textContent = n80 ? `The first ${plural(n80, "item")} free 80% of the space.` : "";
+
+  // What the queue does to the account's real storage, not shares of the queue.
+  const frees = q.reduce((n, d) => n + (!deleted.has(d.idx) && d.counts ? d.bytes : 0), 0);
+  const nFree = queue(true).filter(d => !deleted.has(d.idx) && !d.counts).length;
+  $("delFrees").innerHTML = !frees ? "" : `Frees <b>${fmt(frees)}</b> of Google storage` +
+    (quota && fmt(quota.used) !== fmt(Math.max(0, quota.used - frees))      // only when the change shows at this precision
+      ? ` — from ${fmt(quota.used)} to <b>${fmt(Math.max(0, quota.used - frees))}</b> of ${fmt(quota.limit)}` : "") +
+    ` once Trash is emptied.` +
+    (nFree && !$("delFree").checked ? ` <span class="stat">${plural(nFree, "older item")} that free nothing ${nFree === 1 ? "is" : "are"} left out.</span>` : "");
   if (delMode === "manual") $("delList").querySelector(".cur")?.scrollIntoView({ block: "nearest" });
   if (delMode === "auto") $("delList").querySelector(".work")?.scrollIntoView({ block: "nearest" });
   updateCounts();
@@ -1078,7 +1083,7 @@ function delOpen() {
 }
 function delMark(isDone: boolean) {
   const q = queue(), d = q[delPos]; if (!d) return;
-  if (isDone) { deleted.add(d.idx); skipped.delete(d.idx); } else deleted.delete(d.idx);
+  if (isDone) { markDeleted(d); skipped.delete(d.idx); } else deleted.delete(d.idx);
   saveDeleted(); paint(d.idx);
   if (isDone) delAdvance(true); else renderDel();
 }
@@ -1152,7 +1157,7 @@ async function runExt(dryRun: boolean, resuming = false) {
   const bytes = items.reduce((n, d) => n + (d.counts ? d.bytes : 0), 0);
   if (!dryRun && !resuming && !await ask({
       title: `Move ${plural(items.length, "item")} (${fmt(bytes)}) to Google Photos Trash?`,
-      body: "The extension opens each one in a background Google Photos tab and clicks Move to trash, largest first. Progress shows here; you can pause or stop at any time. " +
+      body: "The extension opens each one in a Google Photos tab next to this one and clicks Move to trash, largest first. You can pause or stop at any time. " +
         "Items stay restorable in Google Photos Trash for 30 days.",
       ok: "Move to Trash", danger: true })) return;
   if (extPort) return;                               // a second click while the dialog was open
@@ -1164,10 +1169,10 @@ async function runExt(dryRun: boolean, resuming = false) {
   // items are held back; 3 in a row before that means "check the account".
   let found = false, nGone = 0, missRow = 0, wrongAccount = false;
   const held: Item[] = [];
-  const markGone = (x: Item) => { if (!dryRun) { deleted.add(x.idx); saveDeleted(); paint(x.idx); } nGone++; };
+  const markGone = (x: Item) => { if (!dryRun) { markDeleted(x); saveDeleted(); paint(x.idx); } nGone++; };
   extPort = rt().connect(EXT_ID);
   delMode = "auto"; extDry = dryRun; extPaused = pausePending = fallbackPaused = false;
-  extStatus = "Starting… a Google Photos tab opens in the background and works through the queue.";
+  extStatus = "Starting… a Google Photos tab opens next to this one and works through the queue.";
   extPort.onMessage.addListener((m: any) => {
     const d = m.key ? byK.get(m.key) : undefined;
     if (m.type === "paused") { extPaused = true; pausePending = false; extStatus = `Paused after ${done} of ${items.length}. Resume whenever you like.`; }
@@ -1177,7 +1182,7 @@ async function runExt(dryRun: boolean, resuming = false) {
       else {
         done++; extWorking = "";
         if (m.status === "deleted" || m.status === "checked") {
-          if (m.status === "deleted") { deleted.add(d.idx); saveDeleted(); paint(d.idx); nDel++; }
+          if (m.status === "deleted") { markDeleted(d); saveDeleted(); paint(d.idx); nDel++; }
           failedRow = 0; missRow = 0;
           if (!found) { found = true; held.splice(0).forEach(markGone); }
         } else if (m.status === "missing") {
