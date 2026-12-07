@@ -5,20 +5,27 @@
 // Every screen is a hash route (#/setup/2, #/review/dupe, #/view/<key>,
 // #/compare/<group>, #/delete), so the browser's Back button always does the
 // obvious thing — including closing a full-screen viewer.
-import { scan, readDates, attachEntries, type Photo } from "./takeout";
-import { analyze, fullImage, fromRecord, type Analysis } from "./analysis";
+import { scan, readDates, attachEntries, META_VERSION, type Photo } from "./takeout";
+import { analyze, fullImage, fromRecord, videoSig, type Analysis } from "./analysis";
+import * as ai from "./ai";
 import * as cache from "./cache";
-import { groupDuplicates } from "./dedup";
+import { groupDuplicates, groupBursts } from "./dedup";
 import { initSignIn, signOut, fetchQuota, savedAccount, savedQuota, hasConsent, NeedsClick, CLIENT_ID, type Account, type SavedQuota } from "./auth";
 
 interface Item {
   idx: number; key: string; name: string; album: string; bytes: number; ts?: number;
   counts: boolean; w: number; h: number; blur: number; mean: number; std: number;
-  screenshot: boolean; dupe: number | null; thumb: string; photo: Photo;
+  screenshot: boolean; dupe: number | null; burst: number | null; scene: number | null; thumb: string; photo: Photo;
   video: boolean; duration: number;
+  // From the sidecars and the file layout (see showReview):
+  live: boolean;        // an iPhone Live Photo: still + motion clip, one item
+  motion: number;       // bytes of the Live Photo's motion clip
+  edited: boolean;      // has an "-edited" version stored with it (same item)
+  fav: boolean; archived: boolean; people: string[]; albums: string[];
+  views: number | null; origin: string; app: string; device: string; lat?: number; lng?: number;
 }
 interface Group { id: number; items: Item[]; waste: number; ts: number; big: number }
-interface Quota { email: string; used: number; limit: number }
+interface Quota { email: string; used: number; limit: number; driveTrash: number }
 
 const $ = (id: string) => document.getElementById(id) as any;
 
@@ -58,6 +65,8 @@ let view: Item[] = [], groups: Group[] = [], shown = 0, gshown = 0;
 const marked = new Set<number>();
 // Confirmed deleted in Google Photos by the user (or the deleter extension).
 const deleted = new Set<number>();
+// "Keep — don't suggest again": left out of every review category except Everything.
+const kept = new Set<number>();
 let byIdx = new Map<number, Item>();
 let byKey = new Map<string, Item>();
 let account: Account | null = savedAccount();
@@ -72,20 +81,41 @@ const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;
 const enc = encodeURIComponent;
 const plural = (n: number, w: string) => `${n.toLocaleString()} ${w}${n === 1 ? "" : "s"}`;
 
-const FILTERS: Record<string, { label: string; grouped?: boolean; fn: (d: Item) => boolean }> = {
-  dupe:       { label: "Duplicates", grouped: true, fn: d => d.dupe != null },
+const FILTERS: Record<string, { label: string; grouped?: Kind; fn: (d: Item) => boolean }> = {
+  dupe:       { label: "Duplicates", grouped: "dupe", fn: d => d.dupe != null },
+  bursts:     { label: "Bursts", grouped: "burst", fn: d => d.burst != null },
+  scenes:     { label: "Same scene", grouped: "scene", fn: d => d.scene != null },
   video:      { label: "Videos", fn: d => d.video },
+  live:       { label: "Live Photos", fn: d => d.live },
+  short:      { label: "Short videos", fn: d => d.video && d.duration > 0 && d.duration < 3 },
+  screenrec:  { label: "Screen recordings", fn: d => d.video && SCREEN_REC.test(d.name) },
   big:        { label: "Large files", fn: d => d.bytes > 6 * 1048576 },
   blurry:     { label: "Blurry", fn: d => !d.video && d.blur < DATA!.blur_p10 },
   screenshot: { label: "Screenshots", fn: d => !d.video && d.screenshot },
   dark:       { label: "Too dark", fn: d => !d.video && d.mean < 42 },
   flat:       { label: "Documents & blank", fn: d => !d.video && d.std < 22 },
+  apps:       { label: "From other apps", fn: d => d.origin === "app" || CHAT_COPY.test(d.name) },
+  creations:  { label: "Google creations", fn: d => d.origin === "creation" },
+  unviewed:   { label: "Never viewed", fn: d => d.views === 0 },
+  archived:   { label: "Archived", fn: d => d.archived },
   all:        { label: "Everything", fn: () => true },
   marked:     { label: "Queued", fn: d => marked.has(d.idx) && !deleted.has(d.idx) },
+  fresh:      { label: "New since last export", fn: d => freshKeys.has(d.key) },
+  favs:       { label: "Favourites", fn: d => d.fav },
+  kept:       { label: "Kept", fn: d => kept.has(d.idx) },
   deleted:    { label: "Deleted", fn: d => deleted.has(d.idx) },
 };
-const REVIEW_NAV = ["dupe", "video", "big", "blurry", "screenshot", "dark", "flat", "all"];
-const LIST_NAV = ["marked", "deleted"];
+const SCREEN_REC = /^RPReplay|screen[ _-]?record/i;
+const CHAT_COPY = /-WA\d{4}|^WhatsApp|^IMG-\d{8}-WA/i;     // WhatsApp's own file names
+const REVIEW_NAV = ["dupe", "bursts", "scenes", "video", "live", "short", "screenrec", "big", "blurry", "screenshot", "dark", "flat",
+  "apps", "creations", "unviewed", "archived", "all"];
+// Suggestions never include favourites or kept items. Duplicates are the exception:
+// a favourite stays in its group (as the keeper) so the group still makes sense.
+for (const k of REVIEW_NAV) if (k !== "all") {
+  const f = FILTERS[k].fn;
+  FILTERS[k].fn = FILTERS[k].grouped ? d => !kept.has(d.idx) && f(d) : d => !d.fav && !kept.has(d.idx) && f(d);
+}
+const LIST_NAV = ["marked", "fresh", "favs", "kept", "deleted"];
 const HINTS: Record<string, string> = {
   dupe: `<b>Each group is photos that look alike — check before deleting.</b> They are matched by
         visual similarity, so a group can hold genuinely different shots. The green photo is the largest
@@ -93,6 +123,22 @@ const HINTS: Record<string, string> = {
         <b>Compare side by side</b> to go through a group copy by copy.`,
   blurry: `The softest 10% <b>by measurement, not by verdict</b> — the sharpest ones here may be fine. Worst first.`,
   marked: `<b>Queued for delete.</b> Click a photo to take it out of the queue.`,
+  fresh: `<b>Items in this export that weren't in the one you opened before.</b> Everything else kept its queue, kept and deleted marks.`,
+  bursts: `<b>Several shots taken within seconds of each other.</b> The sharpest is the suggested keeper (green);
+        a favourite always is. Click the others to queue them, or <b>Compare side by side</b>.`,
+  scenes: `<b>Shots of the same scene, found by the optional smart matching</b> — not copies, so look before deleting.
+        The suggested keeper (green) is a favourite, else the one you've viewed most, else the sharpest.`,
+  live: `<b>iPhone Live Photos: a still plus a short motion clip, stored as one item.</b> Deleting removes both;
+        Google Photos on the web can't delete just the motion part. Largest first.`,
+  short: `<b>Standalone videos under 3 seconds</b> — usually accidental taps. Live Photos' clips aren't listed here.`,
+  screenrec: `Screen recordings, by their file names. Often long and forgotten.`,
+  apps: `<b>Saved by other apps</b> (for example Meta's, or WhatsApp copies of photos you were sent) rather than taken
+        with your phone's camera. Often copies of something you already have.`,
+  creations: `Animations, collages and other things Google made from your photos. Deleting them leaves the originals.`,
+  unviewed: `<b>Never viewed, by Google's own count.</b> It may not count every view on your phone, so treat this as a hint.`,
+  archived: `Items you archived in Google Photos: hidden from the main view, but still using storage.`,
+  favs: `<b>Your favourites.</b> They're never suggested for deleting, and are the keeper in a duplicate group.`,
+  kept: `<b>Items you chose to keep.</b> They're no longer suggested. Open one and choose "Suggest again" to undo.`,
   deleted: `<b>Items moved to Google Photos Trash.</b> They stay there for 30 days and free space once the Trash
         is emptied. If you restored one, click it here to unmark it.`,
   all: `Everything in the library, largest first.`,
@@ -104,22 +150,51 @@ const HINTS: Record<string, string> = {
   flat: `Very little detail — blank frames, scans and documents.`,
 };
 let active = "dupe";
+let freshKeys = new Set<string>();   // keys new since the previously opened export
+let smartHits: Map<number, number> | null = null;   // smart search: idx -> score
+let embeds = new Map<string, Float32Array>();       // smart matching: photo key -> embedding
+let baseline: Promise<Float32Array> | null = null;  // smart search's neutral prompt
 
 // ---- persistence ------------------------------------------------------------
 const store = (name: string) => `${account?.email ?? "anon"}:${name}`;
 const toKeys = (s: Set<number>) => [...s].map(i => byIdx.get(i)?.key).filter(Boolean);
+const readKeys = (name: string): string[] => { try { return JSON.parse(localStorage.getItem(store(name)) || "[]"); } catch { return []; } };
+// Deleted and kept marks for items this export doesn't have (an older or partial
+// export) are kept, so opening a newer export later still knows about them.
+const saveMerged = (name: string, s: Set<number>) =>
+  localStorage.setItem(store(name), JSON.stringify([...readKeys(name).filter(k => !byKey.has(k)), ...toKeys(s)]));
 const save = () => localStorage.setItem(store("marked"), JSON.stringify(toKeys(marked)));
-const saveDeleted = () => localStorage.setItem(store("deleted"), JSON.stringify(toKeys(deleted)));
+const saveDeleted = () => saveMerged("deleted", deleted);
+const saveKept = () => saveMerged("kept", kept);
+/** Review progress: items whose thumbnail has been on screen (or that were opened). */
+const seen = new Set<number>();
+let seenTimer = 0;
+function markSeen(idx: number) {
+  if (seen.has(idx)) return;
+  seen.add(idx);
+  clearTimeout(seenTimer);
+  seenTimer = window.setTimeout(() => {
+    localStorage.setItem(store("seen"), JSON.stringify(toKeys(seen)));
+    renderNav(); if (!$("pReview").hidden) renderSummary();
+  }, 700);
+}
+const seenIO = new IntersectionObserver(es => {
+  for (const e of es) if (e.isIntersecting) { markSeen(+(e.target as HTMLElement).dataset.idx!); seenIO.unobserve(e.target); }
+}, { threshold: 0.6 });
+const watchCells = (host: HTMLElement) => {
+  for (const el of host.querySelectorAll<HTMLElement>(".cell:not([data-w])")) { el.dataset.w = "1"; seenIO.observe(el); }
+};
+const reviewed = (d: Item) => seen.has(d.idx) || marked.has(d.idx) || deleted.has(d.idx);
 function hydrate() {
-  marked.clear(); deleted.clear();
+  marked.clear(); deleted.clear(); kept.clear(); seen.clear();
   if (!DATA) return;
   const load = (name: string, into: Set<number>) => {
-    let raw: string[];
-    try { raw = JSON.parse(localStorage.getItem(store(name)) || "[]"); } catch { raw = []; }
-    for (const k of raw) { const d = byKey.get(k); if (d) into.add(d.idx); }
+    for (const k of readKeys(name)) { const d = byKey.get(k); if (d) into.add(d.idx); }
   };
   load("marked", marked);
   load("deleted", deleted);
+  load("kept", kept);
+  load("seen", seen);
   // The exported-list feature was removed; drop its leftover history.
   localStorage.removeItem(store("exported")); localStorage.removeItem(store("exportRuns"));
 }
@@ -156,27 +231,181 @@ function renderSetupBox(cur = 0) {
 const onlyCountsOn = () => $("onlyCounts").checked;
 function renderNav() {
   const cur = location.hash;
-  const link = (href: string, label: string, n = "") =>
+  const link = (href: string, label: string, n = "", extra = "") =>
     `<a class="navl" href="${href}"${cur === href || (href === "#/delete" && cur.startsWith("#/delete")) ? ' aria-current="page"' : ""}>` +
-    `<span>${label}</span><span class="n">${n}</span></a>`;
+    `<span>${label}</span><span class="n">${n}</span>${extra}</a>`;
   let html = "";
   if (DATA) {
     const counts: Record<string, number> = {};
     const keys = [...REVIEW_NAV, ...LIST_NAV];
-    for (const k of keys) counts[k] = 0;
+    const done: Record<string, number> = {};
+    for (const k of keys) counts[k] = done[k] = 0;
     const oc = onlyCountsOn();
     for (const d of DATA.items) {
-      if ((oc && !d.counts) || !dateMatches(d)) continue;
-      for (const k of keys) if (FILTERS[k].fn(d)) counts[k]++;
+      if ((oc && !d.counts) || !refineMatches(d)) continue;
+      const r = reviewed(d);
+      for (const k of keys) if (FILTERS[k].fn(d)) { counts[k]++; if (r) done[k]++; }
     }
-    html += `<p class="navh">Review</p>` + REVIEW_NAV.map(k => link(`#/review/${k}`, FILTERS[k].label, counts[k].toLocaleString())).join("");
-    html += `<p class="navh">Your lists</p>` + LIST_NAV.map(k => link(`#/review/${k}`, FILTERS[k].label, counts[k].toLocaleString())).join("");
+    // A thin line under each category: how much of it you've looked through.
+    const prog = (k: string) => counts[k] ? `<i class="navp" style="width:${(100 * done[k] / counts[k]).toFixed(1)}%"></i>` : "";
+    // Empty categories are left out to keep the list short (Duplicates and Everything always show).
+    const showK = (k: string) => counts[k] > 0 || k === "dupe" || k === "all" || k === "marked" || cur === `#/review/${k}`;
+    html += link("#/overview", "Overview");
+    html += `<p class="navh">Review</p>` + REVIEW_NAV.filter(showK).map(k => link(`#/review/${k}`, FILTERS[k].label, counts[k].toLocaleString(), prog(k))).join("");
+    html += `<p class="navh">Your lists</p>` + LIST_NAV.filter(showK).map(k => link(`#/review/${k}`, FILTERS[k].label, counts[k].toLocaleString())).join("");
     const left = queue(true).filter(d => !deleted.has(d.idx)).length;
     html += `<p class="navh">Finish</p>` + link("#/delete", "Delete queue", left ? left.toLocaleString() : "");
   }
   html += link(`#/setup/${firstStep() || 3}`, "Setup &amp; extension");
   $("sideNav").innerHTML = html;
 }
+
+// ---- overview -------------------------------------------------------------------
+function renderOverview() {
+  if (!DATA) return;
+  const live = DATA.items.filter(d => !deleted.has(d.idx));
+  const sum = (l: Item[]) => l.reduce((n, d) => n + d.bytes, 0);
+  const counting = live.filter(d => d.counts);
+  const total = sum(live), uses = sum(counting);
+  $("ovLead").innerHTML = `This export has <b>${plural(live.length, "item")}</b> (${fmt(total)}); <b>${fmt(uses)}</b> of it uses storage.` +
+    (quota ? ` Your Google account uses ${fmt(quota.used)} of ${fmt(quota.limit)}, including Gmail and Drive.` : "");
+  $("ovUpgrade").hidden = !detailsOutdated();
+
+  // Where the space goes: what each category could free (deleting frees the whole item).
+  const waste = (k: Kind) => { const l = extras(live, k); return { bytes: sum(l), count: l.length }; };
+  const cats = ["video", "live", "big", "screenshot", "screenrec", "apps", "unviewed", "blurry", "archived", "creations", "short", "dark", "flat"]
+    .map(k => { const l = counting.filter(FILTERS[k].fn); return { k, label: FILTERS[k].label, bytes: sum(l), count: l.length }; });
+  const rows = [{ k: "dupe", label: "Duplicates (extra copies)", ...waste("dupe") }, { k: "bursts", label: "Bursts (all but the sharpest)", ...waste("burst") },
+    { k: "scenes", label: "Same scene (all but the best)", ...waste("scene") }, ...cats]
+    .filter(r => r.bytes > 0).sort((a, b) => b.bytes - a.bytes);
+  const max = Math.max(1, ...rows.map(r => r.bytes));
+  $("ovCats").innerHTML = rows.map(r => `<a class="ovrow" href="#/review/${r.k}" title="${esc(r.label)}: ${plural(r.count, "item")}, ${fmt(r.bytes)}">
+      <span>${esc(r.label)}</span>
+      <span class="ovbar"><i class="counts" style="width:${(100 * r.bytes / max).toFixed(1)}%"></i></span>
+      <span class="n"><b>${fmt(r.bytes)}</b> · ${r.count.toLocaleString()}</span></a>`).join("") ||
+    `<p class="stat">Nothing here uses storage.</p>`;
+
+  // By year: what uses storage vs what's free (taken before June 2021).
+  const years = new Map<number, { c: number; f: number; n: number }>();
+  for (const d of live) {
+    if (!d.ts) continue;
+    const y = new Date(d.ts * 1000).getFullYear(), e = years.get(y) ?? { c: 0, f: 0, n: 0 };
+    d.counts ? e.c += d.bytes : e.f += d.bytes; e.n++; years.set(y, e);
+  }
+  const ys = [...years.entries()].sort((a, b) => b[0] - a[0]);
+  const ymax = Math.max(1, ...ys.map(([, e]) => e.c + e.f));
+  $("ovYears").innerHTML = ys.map(([y, e]) => `<button type="button" class="ovrow" data-year="${y}"
+      title="${y}: ${plural(e.n, "item")} · ${fmt(e.c)} uses storage${e.f ? ` · ${fmt(e.f)} free` : ""}">
+      <span>${y}</span>
+      <span class="ovbar">${e.c ? `<i class="counts" style="width:${(100 * e.c / ymax).toFixed(1)}%"></i>` : ""}${e.f ? `<i class="free" style="width:${(100 * e.f / ymax).toFixed(1)}%"></i>` : ""}</span>
+      <span class="n"><b>${fmt(e.c + e.f)}</b> · ${e.n.toLocaleString()}</span></button>`).join("");
+
+  // Quick wins outside this app.
+  const old = live.filter(d => !d.counts);
+  const wins: string[] = [];
+  wins.push(`<div class="win"><b>Empty Google Photos Trash</b>
+    <p>Deleted items only free space once Trash is emptied — Google does it after 30 days, or you can do it now.</p>
+    <a class="btn" href="https://photos.google.com/trash" target="_blank" rel="noopener">Open Photos Trash ↗</a></div>`);
+  wins.push(quota
+    ? (quota.driveTrash > 0
+      ? `<div class="win"><b class="big">${fmt(quota.driveTrash)}</b><p>is in <b>Google Drive's Trash</b>, and counts toward the same storage.</p>
+         <a class="btn" href="https://drive.google.com/drive/trash" target="_blank" rel="noopener">Open Drive Trash ↗</a></div>`
+      : `<div class="win"><b>Drive Trash is empty</b><p>Nothing to gain there.</p></div>`)
+    : `<div class="win"><b>Drive Trash</b><p>Sign in (bottom of the sidebar) to see how much Google Drive's Trash holds — it counts toward the same storage.</p></div>`);
+  wins.push(`<div class="win"><b>Google's "Recover storage"</b>
+    <p>Google can shrink every existing photo and video to "Storage saver" quality; its settings page shows how much you'd get back.
+    It's permanent and lowers the quality of everything, so it's best kept as a last resort.</p>
+    <a class="btn" href="https://photos.google.com/settings" target="_blank" rel="noopener">Open Photos settings ↗</a></div>`);
+  if (old.length) wins.push(`<div class="win"><b class="big">${plural(old.length, "item")}</b>
+    <p>(${fmt(sum(old))}) were taken before June 2021 and <b>use no storage</b> — deleting them frees nothing.</p></div>`);
+  $("ovWins").innerHTML = wins.join("");
+  renderPlan();
+}
+
+/** The items in groups of one kind that aren't the suggested keeper and use storage. */
+function extras(live: Item[], kind: Kind): Item[] {
+  const by = new Map<number, Item[]>();
+  for (const d of live) { const g = gidIn(d, kind); if (g != null && !kept.has(d.idx)) { const l = by.get(g) ?? []; l.push(d); by.set(g, l); } }
+  const out: Item[] = [];
+  for (const l of by.values()) if (l.length > 1) { l.sort(KEEPER[kind]); for (const d of l.slice(1)) if (d.counts && !d.fav) out.push(d); }
+  return out;
+}
+
+// ---- "Free up X GB": a plan that takes the least risky items first --------------------------
+// Each step is only used once the ones before it are exhausted, and within the
+// last step the largest items go first, so the plan is as small as it can be.
+const PLAN_STEPS: { k: string; label: string }[] = [
+  { k: "dupe", label: "Extra copies of duplicates" },
+  { k: "bursts", label: "Burst shots (all but the sharpest)" },
+  { k: "short", label: "Videos under 3 seconds" },
+  { k: "dark", label: "Too-dark photos" },
+  { k: "screenrec", label: "Screen recordings" },
+  { k: "blurry", label: "Blurriest photos" },
+  { k: "screenshot", label: "Screenshots" },
+  { k: "apps", label: "Saved from other apps" },
+  { k: "video", label: "Largest videos" },
+];
+let planItems: Item[] = [];
+function renderPlan() {
+  const live = DATA!.items.filter(d => !deleted.has(d.idx) && d.counts);
+  const queued = live.filter(d => marked.has(d.idx));
+  const queuedBytes = queued.reduce((n, d) => n + d.bytes, 0);
+  const free = live.filter(d => !marked.has(d.idx));
+  const pools = PLAN_STEPS.map(s => ({ ...s, items:
+    (FILTERS[s.k].grouped ? extras(free, FILTERS[s.k].grouped!) : free.filter(FILTERS[s.k].fn)).sort((a, b) => b.bytes - a.bytes) }));
+  const taken = new Set<number>();
+  let possible = queuedBytes;
+  for (const p of pools) for (const d of p.items) if (!taken.has(d.idx)) { taken.add(d.idx); possible += d.bytes; }
+  // The slider runs from nothing to everything the steps could free, in bytes,
+  // so it works for a 50 MB library as well as a 50 GB one.
+  const range = $("planGoal") as HTMLInputElement;
+  const step = Math.max(1048576, Math.round(possible / 200));
+  range.min = String(step); range.step = String(step); range.max = String(Math.max(step, possible));
+  const goal = Math.min(possible, +(localStorage.getItem("pt:planGoal") || 1073741824));
+  range.value = String(goal);
+  $("planGoalTxt").textContent = fmt(goal);
+
+  taken.clear(); planItems = [];
+  let left = goal - queuedBytes;
+  const rows: string[] = [];
+  for (const p of pools) {
+    if (left <= 0) break;
+    let n = 0, b = 0;
+    for (const d of p.items) {
+      if (left <= 0) break;
+      if (taken.has(d.idx)) continue;
+      taken.add(d.idx); planItems.push(d); n++; b += d.bytes; left -= d.bytes;
+    }
+    if (n) rows.push(`<a class="ovrow" href="#/review/${p.k}"><span>${esc(p.label)}</span>
+      <span class="ovbar"><i class="counts" style="width:${(100 * b / goal).toFixed(1)}%"></i></span>
+      <span class="n"><b>${fmt(b)}</b> · ${n.toLocaleString()}</span></a>`);
+  }
+  const planBytes = planItems.reduce((n, d) => n + d.bytes, 0);
+  $("planRows").innerHTML = (queuedBytes ? `<div class="ovrow"><span>Already in your queue</span>
+      <span class="ovbar"><i class="counts" style="width:${Math.min(100, 100 * queuedBytes / goal).toFixed(1)}%"></i></span>
+      <span class="n"><b>${fmt(queuedBytes)}</b> · ${queued.length.toLocaleString()}</span></div>` : "") + rows.join("");
+  $("planSum").innerHTML = !planItems.length
+    ? (possible > queuedBytes ? "Your queue already frees that much." : "Nothing left to suggest.")
+    : `Adds <b>${plural(planItems.length, "item")}</b> (${fmt(planBytes)}) to the queue` +
+      (left > 0 ? ` — the most these steps can free.` : `.`) + (quota ? ` Storage would go from ${fmt(quota.used)} to ${fmt(Math.max(0, quota.used - queuedBytes - planBytes))}.` : "");
+  $("planQueue").hidden = !planItems.length;
+}
+$("planGoal").addEventListener("input", () => { localStorage.setItem("pt:planGoal", $("planGoal").value); renderPlan(); });
+$("planQueue").onclick = async () => {
+  if (!planItems.length) return;
+  if (!await ask({ title: `Queue ${plural(planItems.length, "item")}?`,
+    body: "They go into the delete queue, where you can look through them and take any out before deleting. Nothing is deleted yet.",
+    ok: "Queue them" })) return;
+  for (const d of planItems) marked.add(d.idx);
+  save(); paintAll(); updateCounts();
+};
+$("ovYears").addEventListener("click", (e: Event) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>("[data-year]"); if (!b) return;
+  $("year").value = b.dataset.year; $("month").value = "";
+  $("year").classList.add("active"); $("onlyCounts").checked = false;
+  rendered = ""; go("#/review/all");
+});
+$("ovRead").onclick = () => readDetails($("ovRead"));
 
 // ---- review -----------------------------------------------------------------------
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July",
@@ -204,7 +433,66 @@ function buildDateControls() {
   $("year").innerHTML = '<option value="">All</option>' + ys.map(y => `<option value="${y}">${y}</option>`).join("");
   $("month").innerHTML = '<option value="">All</option>' + MONTHS.map((m, i) => `<option value="${i}">${m}</option>`).join("");
   $("sort").innerHTML = Object.entries(SORTS).map(([k, v]) => `<option value="${k}">${v}</option>`).join("");
+  buildRefineControls();
 }
+
+// ---- refine: search, person, album, place, source --------------------------------------
+const CELL = 0.1;   // place cells of 0.1 degree, about 11 km
+const cellOf = (d: Item) => d.lat == null || d.lng == null ? "" : `${Math.round(d.lat / CELL)},${Math.round(d.lng / CELL)}`;
+const cellLabel = (c: string) => { const [y, x] = c.split(",").map(v => +v * CELL);
+  return `Near ${Math.abs(y).toFixed(1)}°${y >= 0 ? "N" : "S"} ${Math.abs(x).toFixed(1)}°${x >= 0 ? "E" : "W"}`; };
+const DEVICES: Record<string, string> = { IOS_PHONE: "iPhone", IOS_TABLET: "iPad", ANDROID_PHONE: "Android phone", ANDROID_TABLET: "Android tablet" };
+const sourceOf = (d: Item) => CHAT_COPY.test(d.name) ? "chat" : d.origin === "app" ? "app:" + d.app
+  : d.origin === "phone" ? "phone:" + d.device : d.origin;
+const sourceLabel = (s: string) => s === "chat" ? "WhatsApp copies" : s.startsWith("app:") ? `${s.slice(4)} app`
+  : s.startsWith("phone:") ? `Phone backup${s.length > 6 ? ` (${DEVICES[s.slice(6)] ?? s.slice(6).toLowerCase()})` : ""}`
+  : ({ drive: "Google Drive", creation: "Made by Google", web: "Web upload" } as Record<string, string>)[s] ?? "Not recorded";
+const REFINE = ["fPerson", "fAlbum", "fPlace", "fSource"];
+
+function buildRefineControls() {
+  const tally = (keysOf: (d: Item) => string[]) => {
+    const m = new Map<string, number>();
+    for (const d of DATA!.items) for (const k of keysOf(d)) m.set(k, (m.get(k) ?? 0) + 1);
+    return [...m.entries()].sort((a, b) => b[1] - a[1]);
+  };
+  const opts = (l: [string, number][], label = (k: string) => k) =>
+    l.map(([k, n]) => `<option value="${esc(k)}">${esc(label(k))} · ${n.toLocaleString()}</option>`).join("");
+  const people = tally(d => d.people), albums = tally(d => d.albums);
+  const cells = tally(d => { const c = cellOf(d); return c ? [c] : []; }).slice(0, 60);
+  const sources = tally(d => [sourceOf(d)]);
+  $("fPerson").innerHTML = `<option value="">Anyone</option><option value="-">No one tagged</option>` + opts(people);
+  $("fAlbum").innerHTML = `<option value="">Any album</option><option value="-">In no album</option>` + opts(albums);
+  $("fPlace").innerHTML = `<option value="">Anywhere</option><option value="+">Has a location</option><option value="-">No location</option>` + opts(cells, cellLabel);
+  $("fSource").innerHTML = `<option value="">Any source</option>` + opts(sources, sourceLabel);
+  $("fPersonWrap").hidden = !people.length;
+  $("fAlbumWrap").hidden = !albums.length;
+  $("fPlaceWrap").hidden = !cells.length;
+  $("fSourceWrap").hidden = sources.length < 2;
+}
+/** Set one refine control (adding the option if the list doesn't have it) and show everything that matches. */
+function refineTo(id: string, value: string, label: string) {
+  const sel = $(id) as HTMLSelectElement;
+  if (![...sel.options].some(o => o.value === value)) sel.add(new Option(label, value));
+  sel.value = value; sel.classList.add("active");
+  rendered = ""; go("#/review/all");
+}
+function refineMatches(d: Item) {
+  if (!dateMatches(d)) return false;
+  const q = ($("q").value as string).trim().toLowerCase();
+  if (smartHits) { if (!smartHits.has(d.idx)) return false; }
+  else if (q && !d.name.toLowerCase().includes(q) && !d.albums.some(a => a.toLowerCase().includes(q))
+      && !d.people.some(p => p.toLowerCase().includes(q))) return false;
+  const p = $("fPerson").value;
+  if (p && (p === "-" ? d.people.length > 0 : !d.people.includes(p))) return false;
+  const a = $("fAlbum").value;
+  if (a && (a === "-" ? d.albums.length > 0 : !d.albums.includes(a))) return false;
+  const pl = $("fPlace").value;
+  if (pl) { const c = cellOf(d); if (pl === "+" ? !c : pl === "-" ? !!c : c !== pl) return false; }
+  const s = $("fSource").value;
+  if (s && sourceOf(d) !== s) return false;
+  return true;
+}
+const refineOn = () => !!($("q").value.trim() || $("year").value || $("month").value || REFINE.some(id => $(id).value));
 
 function dateMatches(d: Item) {
   const y = $("year").value, m = $("month").value;
@@ -243,10 +531,13 @@ function updateCounts() {
     $("projection").textContent = frees ? `Deleting the queue frees ${fmt(frees)}` : "";
   }
   renderNav();
+  if (parse().name === "overview") renderOverview();
 }
 
 function reasonOf(d: Item): string {
-  if (d.dupe != null && groupItems(d.dupe).length > 1) return `duplicate (${groupItems(d.dupe).length} similar photos)`;
+  if (d.dupe != null && groupItems(d.dupe).length > 1) return `duplicate (${groupItems(d.dupe).length} similar ${d.video ? "videos" : "photos"})`;
+  if (d.burst != null) return `burst (${groupItems(d.burst).length} shots within seconds)`;
+  if (d.scene != null) return `same scene as ${groupItems(d.scene).length - 1} other${groupItems(d.scene).length > 2 ? "s" : ""}`;
   if (d.video) return "video";
   if (d.screenshot) return "screenshot";
   if (d.blur < DATA!.blur_p10) return "blurry";
@@ -260,6 +551,7 @@ function cellHTML(d: Item, keeper: boolean) {
   const date = d.ts ? new Date(d.ts * 1000).toISOString().slice(0, 10) : "—";
   let tag = "";
   if (d.video) tag = `▶ ${d.duration ? dur(d.duration) : "VIDEO"}`;
+  else if (d.live) tag = "LIVE";
   else if (d.screenshot) tag = "SHOT";
   else if (d.blur < DATA!.blur_p10) tag = "SOFT";
   else if (d.std < 22) tag = "FLAT";
@@ -268,6 +560,7 @@ function cellHTML(d: Item, keeper: boolean) {
       <img loading="lazy" src="${d.thumb}" alt="">
       ${keeper ? '<span class="badge keep">Keep</span>' : (tag ? `<span class="badge">${tag}</span>` : "")}
       ${d.counts ? "" : '<span class="nofree" title="Taken before June 2021: uses no storage">free</span>'}
+      ${d.fav ? '<span class="fav" title="Favourite: never suggested">★</span>' : ""}
       <a class="zoom" href="#/view/${enc(d.key)}" aria-label="Open ${esc(d.name)} full screen">⤢</a>
       <div class="meta">${date} · ${fmt(d.bytes)} · ${d.w ? `${d.w}×${d.h}` : "video"}<br>${esc((d.album || "").slice(0, 22))}</div>
     </div>`;
@@ -277,12 +570,13 @@ function renderGroups() {
   const host = $("groups");
   const slice = groups.slice(gshown, gshown + GPAGE);
   if (!slice.length) return;
+  queueMicrotask(() => watchCells(host));
   host.insertAdjacentHTML("beforeend", slice.map(g => {
     const total = g.items.reduce((a, d) => a + d.bytes, 0);
     const date = g.ts ? new Date(g.ts * 1000).toLocaleDateString(undefined, { month: "short", year: "numeric" }) : "";
     return `<section class="group" data-g="${g.id}">
       <div class="ghead">
-        <b>${g.items.length} similar photos</b>
+        <b>${groupTitle(g.id, g.items)}</b>
         <span class="stat">${date ? date + " · " : ""}${fmt(total)} total · ${fmt(g.waste)} can be freed</span>
         <a class="btn" href="#/compare/${g.id}">⤢ Compare side by side</a>
         <button class="btn" data-mark-group="${g.id}">Queue all but the keeper</button>
@@ -299,19 +593,21 @@ function renderMore() {
   const slice = view.slice(shown, shown + PAGE);
   if (!slice.length) return;
   $("grid").insertAdjacentHTML("beforeend", slice.map(d => cellHTML(d, false)).join(""));
+  watchCells($("grid"));
   shown += slice.length;
 }
 
 /** Recompute the current category's items/groups (no rendering). */
 function computeView() {
   const onlyCounts = onlyCountsOn();
-  const pass = (d: Item) => FILTERS[active].fn(d) && (!onlyCounts || d.counts) && dateMatches(d);
+  const pass = (d: Item) => FILTERS[active].fn(d) && (!onlyCounts || d.counts) && refineMatches(d);
   const sort = $("sort").value;
   if (FILTERS[active].grouped) {
     const by: Record<number, Item[]> = {};
-    for (const d of DATA!.items) if (pass(d)) (by[d.dupe!] ||= []).push(d);
+    const kind = FILTERS[active].grouped!;
+    for (const d of DATA!.items) if (pass(d)) (by[gidIn(d, kind)!] ||= []).push(d);
     groups = Object.entries(by).filter(([, items]) => items.length > 1).map(([id, items]) => {
-      items.sort((a, b) => b.bytes - a.bytes);
+      items.sort(keeperFor(+id));
       return { id: +id, items, waste: items.slice(1).reduce((a, d) => a + d.bytes, 0),
                ts: Math.max(...items.map(x => x.ts || 0)), big: items[0].bytes };
     });
@@ -324,6 +620,7 @@ function computeView() {
     view = DATA!.items.filter(pass);
     if (sort === "newest") view.sort((a, b) => (b.ts || 0) - (a.ts || 0));
     else if (sort === "oldest") view.sort((a, b) => (a.ts || 0) - (b.ts || 0));
+    else if (smartHits) view.sort((a, b) => smartHits!.get(b.idx)! - smartHits!.get(a.idx)!);  // best match first
     else if (active === "blurry" && sort === "recover") view.sort((a, b) => a.blur - b.blur);  // worst first
     else view.sort((a, b) => b.bytes - a.bytes);
   }
@@ -338,19 +635,28 @@ function applyFilter() {
   $("rTitle").textContent = FILTERS[active].label;
   $("autoDupes").hidden = !grouped;
   $("hint").innerHTML = HINTS[active] || "";
-  if (grouped) {
-    const w = groups.reduce((a, g) => a + g.waste, 0);
-    $("summary").innerHTML = `${plural(groups.length, "group")} · ${view.length.toLocaleString()} photos · <b>${fmt(w)}</b> can be freed`;
-    $("empty").hidden = groups.length > 0;
-  } else {
-    const b = view.reduce((a, d) => a + d.bytes, 0);
-    $("summary").innerHTML = `${plural(view.length, "item")} · ${fmt(b)}`;
-    $("empty").hidden = view.length > 0;
-  }
+  $("empty").hidden = (grouped ? groups.length : view.length) > 0;
+  $("clearRefine").hidden = !refineOn();
+  seenIO.disconnect();
+  renderSummary();
   rendered = reviewKey();
   renderMore();
 }
-const reviewKey = () => [active, onlyCountsOn(), $("year").value, $("month").value, $("sort").value].join("|");
+function renderSummary() {
+  const grouped = !!FILTERS[active].grouped;
+  let s: string;
+  if (grouped) {
+    const w = groups.reduce((a, g) => a + g.waste, 0);
+    s = `${plural(groups.length, "group")} · ${view.length.toLocaleString()} items · <b>${fmt(w)}</b> can be freed`;
+  } else s = `${plural(view.length, "item")} · ${fmt(view.reduce((a, d) => a + d.bytes, 0))}`;
+  if (REVIEW_NAV.includes(active) && view.length) {
+    const pct = Math.floor(100 * view.filter(reviewed).length / view.length);
+    s += ` · <span title="Items you've scrolled past, opened, queued or deleted">${pct}% looked through</span>`;
+  }
+  $("summary").innerHTML = s;
+}
+const reviewKey = () => [active, onlyCountsOn(), $("year").value, $("month").value, $("sort").value, $("q").value, $("qSmart").checked,
+  ...REFINE.map(id => $(id).value)].join("|");
 
 document.getElementById("pReview")!.addEventListener("click", e => {
   const t = e.target as HTMLElement;
@@ -358,7 +664,7 @@ document.getElementById("pReview")!.addEventListener("click", e => {
   const gbtn = t.closest<HTMLElement>("[data-mark-group]");
   if (gbtn) {
     const g = groups.find(x => x.id === +gbtn.dataset.markGroup!)!;
-    g.items.slice(1).forEach(d => { marked.add(d.idx); paint(d.idx); });
+    g.items.slice(1).filter(d => !d.fav).forEach(d => { marked.add(d.idx); paint(d.idx); });
     save(); updateCounts(); return;
   }
   const cell = t.closest<HTMLElement>(".cell"); if (!cell) return;
@@ -373,7 +679,7 @@ $("autoDupes").onclick = async () => {
   if (!await ask({ title: `Queue all but the keeper in ${plural(groups.length, "group")}?`,
     body: "Every photo except the suggested keeper goes into the delete queue. You can still take any of them out afterwards.",
     ok: "Queue them" })) return;
-  groups.forEach(g => g.items.slice(1).forEach(d => marked.add(d.idx)));
+  groups.forEach(g => g.items.slice(1).filter(d => !d.fav).forEach(d => marked.add(d.idx)));
   paintAll(); save(); updateCounts();
 };
 $("clearAll").onclick = async () => {
@@ -381,7 +687,7 @@ $("clearAll").onclick = async () => {
   marked.clear(); paintAll(); save(); updateCounts();
 };
 $("onlyCounts").addEventListener("change", () => { applyFilter(); updateCounts(); });
-for (const id of ["year", "month", "sort"]) {
+for (const id of ["year", "month", "sort", ...REFINE]) {
   $(id).addEventListener("change", (e: Event) => {
     const t = e.target as HTMLSelectElement;
     t.classList.toggle("active", !!t.value && id !== "sort");
@@ -389,6 +695,45 @@ for (const id of ["year", "month", "sort"]) {
     window.scrollTo(0, 0);
   });
 }
+let qTimer = 0;
+$("q").addEventListener("input", () => {
+  clearTimeout(qTimer);
+  qTimer = window.setTimeout(runSearch, $("qSmart").checked ? 500 : 250);
+});
+$("qSmart").addEventListener("change", runSearch);
+async function runSearch() {
+  const q = $("q").value.trim();
+  $("q").classList.toggle("active", !!q);
+  smartHits = null;
+  if (q && $("qSmart").checked) {
+    $("qStatus").textContent = "Searching…";
+    try {
+      await ai.loadModel(f => $("qStatus").textContent = `Loading the model… ${Math.round(f * 100)}%`);
+      const [t, base] = await Promise.all([ai.embedText(q), baseline ??= ai.embedText("something")]);
+      if ($("q").value.trim() !== q) return;          // typed on meanwhile
+      // CLIP scores every image similarly against any text (around 0.2-0.3), and
+      // some images score high against everything. Measuring each image against a
+      // neutral prompt as well and keeping what scores clearly above it leaves
+      // only real matches ("dog" finds nothing in a library without dogs).
+      const scored = DATA!.items.filter(d => embeds.has(d.key))
+        .map(d => { const e = embeds.get(d.key)!; return [d.idx, ai.dot(t, e) - ai.dot(base, e)] as [number, number]; })
+        .sort((a, b) => b[1] - a[1]);
+      const top = scored[0]?.[1] ?? 0;
+      smartHits = new Map(scored.filter(([, s], i) => i < 300 && s >= Math.max(0.025, top - 0.025)));
+      $("qStatus").textContent = "";
+    } catch (e) {
+      baseline = null;
+      $("qStatus").textContent = "Smart search couldn't load the model.";
+      console.error(e);
+    }
+  } else $("qStatus").textContent = "";
+  applyFilter(); updateCounts();
+}
+$("clearRefine").onclick = () => {
+  for (const id of ["year", "month", "q", ...REFINE]) { $(id).value = ""; $(id).classList.remove("active"); }
+  smartHits = null;
+  applyFilter(); updateCounts();
+};
 new IntersectionObserver(es => { if (es[0].isIntersecting) renderMore(); }).observe($("sentinel"));
 
 
@@ -450,11 +795,14 @@ function renderViewer() {
   const d = vItem(); if (!d) return;
   const inList = vList === view;
   $("vWhere").textContent = `${inList ? FILTERS[active].label : "All items"} · ${(vPos + 1).toLocaleString()} of ${vList.length.toLocaleString()}`;
-  const g = d.dupe != null ? groupItems(d.dupe) : [];
+  const gid = d.dupe ?? d.burst ?? d.scene;
+  const g = gid != null ? groupItems(gid) : [];
   $("vModes").hidden = $("vCompare").hidden = g.length < 2;
   if (g.length > 1) {
-    $("vCompare").href = $("vToCompare").href = `#/compare/${d.dupe}/${enc(d.key)}`;
-    $("vCompare").textContent = `⤢ Compare with its ${g.length - 1} similar photo${g.length > 2 ? "s" : ""}`;
+    $("vCompare").href = $("vToCompare").href = `#/compare/${gid}/${enc(d.key)}`;
+    const s = g.length > 2 ? "s" : "";
+    const other = ({ dupe: `similar ${d.video ? "video" : "photo"}${s}`, burst: `other burst shot${s}`, scene: `other shot${s} of the same scene` })[kindOf(gid!)];
+    $("vCompare").textContent = `⤢ Compare with its ${g.length - 1} ${other}`;
   }
   $("vName").textContent = d.name;
   const r = reasonOf(d);
@@ -464,11 +812,23 @@ function renderViewer() {
     ["Size", fmt(d.bytes)],
     d.video ? ["Length", d.duration ? dur(d.duration) : "—"] : ["Dimensions", d.w ? `${d.w} × ${d.h}` : "—"],
     ["Taken", date],
-    ["Album", d.album || "—"],
+    ["Albums", d.albums.length ? d.albums.map(a => refBtn("fAlbum", a, a)).join(", ") : "None"],
     ["Uses storage", d.counts ? "Yes" : "No — free (before June 2021)"],
   ];
-  $("vFacts").innerHTML = facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("");
+  if (d.live) facts.push(["Live Photo", `Yes — motion clip ${fmt(d.motion)}`]);
+  if (d.edited) facts.push(["Edited", "An edited version is stored with it (same item)"]);
+  if (d.fav) facts.push(["Favourite", "Yes — never suggested"]);
+  if (d.people.length) facts.push(["People", d.people.map(p => refBtn("fPerson", p, p)).join(", ")]);
+  if (d.views != null) facts.push(["Viewed", d.views ? `${d.views.toLocaleString()} time${d.views === 1 ? "" : "s"} (Google's count)` : "Never (Google's count)"]);
+  const from_ = d.origin === "app" ? `${d.app} app` : ({ phone: "Phone backup", drive: "Google Drive", creation: "Made by Google", web: "Web upload" } as Record<string, string>)[d.origin];
+  if (from_) facts.push(["Came from", refBtn("fSource", sourceOf(d), from_)]);
+  if (d.lat != null && d.lng != null)
+    facts.push(["Place", `${d.lat.toFixed(3)}, ${d.lng.toFixed(3)} · ${refBtn("fPlace", cellOf(d), "others near here", cellLabel(cellOf(d)))}`]);
+  // Values are escaped here; the refine links are built by refBtn (which escapes too).
+  $("vFacts").innerHTML = facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v.includes('class="link ref"') ? v : esc(v)}</dd></div>`).join("");
+  markSeen(d.idx);
   paintViewerQueue();
+  $("vKeepAlways").textContent = kept.has(d.idx) ? "Suggest this again" : "Keep — don't suggest again";
   $("vOpen").hidden = !d.photo.url;
   if (d.photo.url) $("vOpen").href = linkOf(d);
   // A strip of neighbours, to see where you are and jump.
@@ -477,6 +837,13 @@ function renderViewer() {
     `<button type="button" data-vpos="${from + i}" class="${from + i === vPos ? "cur" : marked.has(x.idx) ? "q" : ""}" aria-label="${esc(x.name)}"><img src="${x.thumb}" alt=""></button>`).join("");
   showMedia(vSlot, d);
 }
+/** A link in the viewer's facts that shows everything sharing this value. */
+const refBtn = (id: string, value: string, text: string, label = text) =>
+  `<button type="button" class="link ref" data-ref="${id}" data-v="${esc(value)}" data-l="${esc(label)}" title="Show everything with this">${esc(text)}</button>`;
+$("vFacts").addEventListener("click", (e: Event) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>("[data-ref]"); if (!b) return;
+  refineTo(b.dataset.ref!, b.dataset.v!, b.dataset.l!);
+});
 function paintViewerQueue() {
   const d = vItem(); if (!d) return;
   const b = $("vQueue");
@@ -499,6 +866,13 @@ $("vPrev").onclick = () => stepViewer(-1);
 $("vNext").onclick = () => stepViewer(1);
 $("vQueue").onclick = () => { const d = vItem(); if (d && !deleted.has(d.idx)) { toggleQueue(d.idx); paintViewerQueue(); } };
 $("vKeepNext").onclick = () => { const d = vItem(); if (d && marked.has(d.idx)) toggleQueue(d.idx, false); stepViewer(1); };
+$("vKeepAlways").onclick = () => {
+  const d = vItem(); if (!d) return;
+  if (kept.has(d.idx)) kept.delete(d.idx);
+  else { kept.add(d.idx); if (marked.has(d.idx)) toggleQueue(d.idx, false); }
+  saveKept(); rendered = ""; updateCounts();
+  $("vKeepAlways").textContent = kept.has(d.idx) ? "Suggest this again" : "Keep — don't suggest again";
+};
 $("vStrip").onclick = (e: MouseEvent) => {
   const b = (e.target as HTMLElement).closest<HTMLElement>("[data-vpos]"); if (!b) return;
   vPos = +b.dataset.vpos!; go(`#/view/${enc(vItem().key)}`, true);
@@ -513,14 +887,36 @@ for (const id of ["vToCompare", "vCompare", "cToSingle"]) $(id).addEventListener
 let cGid = -1, cItems: Item[] = [], cPos = 1;
 
 /** Every item of a duplicate group (whatever the filters), largest — the suggested keeper — first. */
+// Group ids: duplicates are 0.., bursts BURST.., same scenes SCENE.., so one id says which kind it is.
+type Kind = "dupe" | "burst" | "scene";
+const BURST = 1_000_000, SCENE = 2_000_000;
+const kindOf = (gid: number): Kind => gid >= SCENE ? "scene" : gid >= BURST ? "burst" : "dupe";
+const gidIn = (d: Item, k: Kind) => k === "scene" ? d.scene : k === "burst" ? d.burst : d.dupe;
+// A copy saved by another app or a chat (often recompressed) is never the keeper
+// when the original is there.
+const isCopy = (d: Item) => d.origin === "app" || CHAT_COPY.test(d.name);
+/** Duplicates: a favourite, else an original over an app/chat copy, else the most pixels, else the largest file. */
+const keeperFirst = (a: Item, b: Item) => (+b.fav - +a.fav) || (+isCopy(a) - +isCopy(b)) ||
+  (b.w * b.h - a.w * a.h) || b.bytes - a.bytes;
+/** Bursts: a favourite, else the sharpest shot (blur = edge variance; higher is sharper). */
+const burstKeeper = (a: Item, b: Item) => (+b.fav - +a.fav) || b.blur - a.blur;
+/** Same scene: a favourite, else the one viewed most (Google's count), else the sharpest. */
+const sceneKeeper = (a: Item, b: Item) => (+b.fav - +a.fav) || ((b.views ?? 0) - (a.views ?? 0)) || b.blur - a.blur;
+const KEEPER: Record<Kind, (a: Item, b: Item) => number> = { dupe: keeperFirst, burst: burstKeeper, scene: sceneKeeper };
+const keeperFor = (gid: number) => KEEPER[kindOf(gid)];
+const gidOf = (d: Item, gid: number) => gidIn(d, kindOf(gid));
+/** Every item of a group (whatever the filters), the suggested keeper first. */
+const groupTitle = (gid: number, items: Item[]) => ({ burst: `${items.length} shots in a burst`,
+  scene: `${items.length} shots of one scene`, dupe: `${items.length} similar ${items[0]?.video ? "videos" : "photos"}` })[kindOf(gid)];
 function groupItems(gid: number): Item[] {
-  return DATA!.items.filter(d => d.dupe === gid).sort((a, b) => b.bytes - a.bytes);
+  return DATA!.items.filter(d => gidOf(d, gid) === gid).sort(keeperFor(gid));
 }
-/** Group order for previous/next: the review's order when it shows duplicates. */
+/** Group order for previous/next: the review's order when it shows this kind of group. */
 function groupOrder(): number[] {
-  if (active === "dupe" && groups.length) return groups.map(g => g.id);
+  const kind = kindOf(cGid);
+  if (FILTERS[active].grouped === kind && groups.length) return groups.map(g => g.id);
   const by = new Map<number, Item[]>();
-  for (const d of DATA!.items) if (d.dupe != null) { const l = by.get(d.dupe); l ? l.push(d) : by.set(d.dupe, [d]); }
+  for (const d of DATA!.items) { const g = gidIn(d, kind); if (g != null) { const l = by.get(g); l ? l.push(d) : by.set(g, [d]); } }
   return [...by.entries()].filter(([, l]) => l.length > 1)
     .map(([id, l]) => { const b = l.map(x => x.bytes).sort((x, y) => y - x); return { id, w: b.slice(1).reduce((s, x) => s + x, 0) }; })
     .sort((a, b) => b.w - a.w).map(g => g.id);
@@ -534,7 +930,7 @@ function openCompare(gid: number, key?: string) {
   cPos = i >= 1 ? i : (reload || cPos >= items.length ? 1 : cPos);
   const order = groupOrder(), gi = order.indexOf(gid);
   const waste = items.slice(1).reduce((s, d) => s + d.bytes, 0);
-  $("cTitle").textContent = `${items.length} similar photos`;
+  $("cTitle").textContent = groupTitle(gid, items);
   $("cWhere").textContent = (gi >= 0 ? `· group ${gi + 1} of ${order.length} ` : "") + `· ${fmt(waste)} can be freed`;
   $("cPrevG").disabled = gi <= 0; $("cNextG").disabled = gi < 0 || gi >= order.length - 1;
   const k = items[0];
@@ -607,10 +1003,10 @@ document.addEventListener("keydown", e => {
 });
 
 // ---- routing ------------------------------------------------------------------------
-type RouteName = "root" | "setup" | "review" | "view" | "compare" | "delete";
+type RouteName = "root" | "setup" | "overview" | "review" | "view" | "compare" | "delete";
 function parse(): { name: RouteName; a?: string; b?: string } {
   const [name, a, b] = location.hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
-  return ["setup", "review", "view", "compare", "delete"].includes(name)
+  return ["setup", "overview", "review", "view", "compare", "delete"].includes(name)
     ? { name: name as RouteName, a, b } : { name: "root" };
 }
 let delFromApp = false;
@@ -625,15 +1021,15 @@ function go(hash: string, replace = false) {
 function closeFull() {
   if (fullPushed) history.back(); else go(lastReview, true);
 }
-function show(page: "pSetup" | "pReview" | "pDelete") {
-  for (const p of ["pSetup", "pReview", "pDelete"]) $(p).hidden = p !== page;
+function show(page: "pSetup" | "pOverview" | "pReview" | "pDelete") {
+  for (const p of ["pSetup", "pOverview", "pReview", "pDelete"]) $(p).hidden = p !== page;
 }
 
 function route() {
   if (!booted) return;
   const r = parse();
   const full = r.name === "view" || r.name === "compare";
-  if (r.name === "root") return go(DATA ? lastReview : `#/setup/${firstStep() || 1}`, true);
+  if (r.name === "root") return go(DATA ? "#/overview" : `#/setup/${firstStep() || 1}`, true);
   if (!DATA && r.name !== "setup") return go(`#/setup/${firstStep() || 2}`, true);
 
   if (full && prevName && prevName !== "view" && prevName !== "compare") fullPushed = true;
@@ -647,6 +1043,8 @@ function route() {
   if (r.name === "setup") {
     setupStep = Math.min(3, Math.max(1, +(r.a ?? 1) || 1));
     show("pSetup"); renderSetup(setupStep); window.scrollTo(0, 0);
+  } else if (r.name === "overview") {
+    show("pOverview"); renderOverview(); window.scrollTo(0, 0);
   } else if (r.name === "review" || full) {
     if (r.name === "review") {
       active = FILTERS[r.a ?? ""] ? r.a! : "dupe";
@@ -680,7 +1078,8 @@ function renderSetup(n: number) {
     $("drop").hidden = loading || !!DATA;
     $("loaded").hidden = loading || !DATA;
     if (DATA) $("loadedText").textContent = `${DATA.items.length.toLocaleString()} photos and videos analysed` +
-      (session ? ` from ${plural(session.files.length, "file")}` : "");
+      (session ? ` from ${plural(session.files.length, "file")}` : "") +
+      (freshKeys.size ? ` · ${freshKeys.size.toLocaleString()} new since the export before` : "");
   }
   if (n === 3) renderExtSetup();
 }
@@ -735,7 +1134,7 @@ function progress(title: string, text: string, frac?: number) {
 
 const metaOf = (p: Photo): cache.PhotoMeta => ({
   key: p.key, path: p.path, name: p.name, album: p.album, year: p.year, size: p.size,
-  crc: p.crc, ts: p.ts, artifact: p.artifact, zipName: p.zipName, video: p.video, url: p.url,
+  crc: p.crc, ts: p.ts, artifact: p.artifact, zipName: p.zipName, video: p.video, url: p.url, meta: p.meta,
 });
 const photoOf = (m: cache.PhotoMeta): Photo => ({ ...m, video: !!m.video, entry: undefined });
 
@@ -753,15 +1152,28 @@ function showReview(photos: Photo[], analyses: Map<Photo, Analysis>) {
   }
   const rep_ = new Map<Photo, number>();       // representative -> total bytes
   const merged = new Set<Photo>();
+  const liveOf = new Map<Photo, number>();     // representative -> motion clip bytes
+  const editedRep = new Set<Photo>();
   for (const l of parts.values()) {
     if (l.length < 2) continue;
     l.sort((a, b) => (+a.video - +b.video) || b.size - a.size);
     rep_.set(l[0], l.reduce((n, p) => n + p.size, 0));
     l.slice(1).forEach(p => merged.add(p));
+    if (!l[0].video && l.some(p => p.video)) liveOf.set(l[0], l.filter(p => p.video).reduce((n, p) => n + p.size, 0));
+    if (l.some(p => /-edited\.[^.]+$/i.test(p.name))) editedRep.add(l[0]);
+  }
+  // Albums: Takeout writes a copy of a photo into each album folder it is in;
+  // the "Photos from YYYY" folders are not albums.
+  const albumsOf = new Map<string, Set<string>>();
+  for (const p of photos) if (p.album && !/^Photos from \d{4}$/.test(p.album)) {
+    const set = albumsOf.get(p.key) ?? new Set<string>(); set.add(p.album); albumsOf.set(p.key, set);
   }
   const live = photos.filter(p => !merged.has(p));
   const gid = new Map<Photo, number>();
-  groupDuplicates(live).forEach((g, i) => g.forEach(p => gid.set(p, i)));
+  // A photo never matches a video; two videos must be about the same length.
+  const durOf = (p: Photo) => analyses.get(p)?.duration ?? 0;
+  const compatible = (a: Photo, b: Photo) => a.video === b.video && (!a.video || Math.abs(durOf(a) - durOf(b)) <= 1);
+  groupDuplicates(live, compatible).forEach((g, i) => g.forEach(p => gid.set(p, i)));
   const items: Item[] = [];
   for (const p of live) {
     const a = analyses.get(p);
@@ -769,10 +1181,20 @@ function showReview(photos: Photo[], analyses: Map<Photo, Analysis>) {
     items.push({
       idx: items.length, key: p.key, name: p.name, album: p.album, bytes: rep_.get(p) ?? p.size, ts: p.ts,
       counts: !p.ts || p.ts >= FREE_BEFORE, w: a.w, h: a.h, blur: a.blur, mean: a.mean, std: a.std,
-      screenshot: a.screenshot, dupe: gid.get(p) ?? null, thumb: a.url, photo: p,
+      screenshot: a.screenshot, dupe: gid.get(p) ?? null, burst: null, scene: null, thumb: a.url, photo: p,
       video: !!a.video, duration: a.duration ?? 0,
+      live: liveOf.has(p), motion: liveOf.get(p) ?? 0, edited: editedRep.has(p) || /-edited\.[^.]+$/i.test(p.name),
+      fav: !!p.meta?.fav, archived: !!p.meta?.archived, people: p.meta?.people ?? [],
+      albums: [...(albumsOf.get(p.key) ?? [])], views: p.meta?.views ?? null,
+      origin: p.meta?.origin ?? "", app: p.meta?.app ?? "", device: p.meta?.device ?? "", lat: p.meta?.lat, lng: p.meta?.lng,
     });
   }
+  // A burst that is already one duplicate group adds nothing; otherwise number it.
+  groupBursts(items).forEach((g, i) => {
+    if (g.every(d => d.dupe != null && d.dupe === g[0].dupe)) return;
+    g.forEach(d => d.burst = BURST + i);
+  });
+  freshKeys = new Set(session?.newKeys ?? []);
   const blurs = items.filter(d => !d.video).map(d => d.blur).sort((a, b) => a - b);
   DATA = { items, blur_p10: blurs[Math.floor(blurs.length / 10)] ?? 0 };
   byIdx = new Map(items.map(x => [x.idx, x]));
@@ -782,15 +1204,117 @@ function showReview(photos: Photo[], analyses: Map<Photo, Analysis>) {
   rendered = "";
   $("startOverWrap").hidden = false;
   updateCounts();
+  void initSmart();
 }
+
+// ---- optional smart matching (ai.ts) -------------------------------------------------
+// Turned on once per browser. Stored embeddings make "Same scene" available at
+// once on later visits; the model itself is only loaded to index new photos or
+// to search by content.
+const smartOn = () => flag("ai");
+let indexing = false;
+async function initSmart() {
+  embeds = new Map();
+  if (smartOn() && session) {
+    embeds = await cache.allEmbeds(session.archiveId).catch(() => new Map());
+    computeScenes();
+    rendered = ""; renderNav();
+    if (embeds.size < DATA!.items.length) void indexSmart();
+  }
+  renderSmart();
+}
+/** Shots of the same scene: taken within 3 hours and very close in CLIP space. */
+function computeScenes() {
+  for (const d of DATA!.items) d.scene = null;
+  const list = DATA!.items.filter(d => d.ts && !d.video && embeds.has(d.key)).sort((a, b) => a.ts! - b.ts!);
+  const par = list.map((_, i) => i);
+  const find = (x: number): number => { while (par[x] !== x) x = par[x] = par[par[x]]; return x; };
+  for (let i = 0; i < list.length; i++) {
+    const a = embeds.get(list[i].key)!;
+    for (let j = i + 1; j < list.length && list[j].ts! - list[i].ts! <= 3 * 3600; j++)
+      if (ai.dot(a, embeds.get(list[j].key)!) >= 0.93) par[find(j)] = find(i);
+  }
+  const by = new Map<number, Item[]>();
+  list.forEach((d, i) => { const r = find(i); const l = by.get(r); l ? l.push(d) : by.set(r, [d]); });
+  let n = 0;
+  for (const g of by.values()) {
+    if (g.length < 2) continue;
+    // Nothing new when the whole group is already one duplicate group or one burst.
+    if (g.every(d => d.dupe != null && d.dupe === g[0].dupe) || g.every(d => d.burst != null && d.burst === g[0].burst)) continue;
+    for (const d of g) d.scene = SCENE + n;
+    n++;
+  }
+}
+async function indexSmart() {
+  if (indexing || !DATA || !session) return;
+  indexing = true; renderSmart();
+  const archiveId = session.archiveId;
+  try {
+    await ai.loadModel(f => { $("aiText").textContent = `Downloading the model… ${Math.round(f * 100)}%`; $("aiBar").style.width = `${f * 100}%`; });
+    const todo = DATA.items.filter(d => !embeds.has(d.key));
+    const total = todo.length, t0 = Date.now();
+    for (let i = 0; i < todo.length; i += 8) {
+      if (session?.archiveId !== archiveId) return;       // another export was opened
+      const batch = todo.slice(i, i + 8);
+      const vs = await ai.embedImages(batch.map(d => d.thumb)).catch(() => null);
+      if (!vs) continue;
+      batch.forEach((d, k) => embeds.set(d.key, vs[k]));
+      await cache.putEmbeds(archiveId, batch.map((d, k) => [d.key, vs[k]]));
+      const done = Math.min(total, i + 8), rate = done / ((Date.now() - t0) / 1000), left = Math.round((total - done) / rate);
+      $("aiText").textContent = `Indexing ${done.toLocaleString()} of ${total.toLocaleString()} · about ${Math.floor(left / 60)}m ${left % 60}s left`;
+      $("aiBar").style.width = `${100 * done / total}%`;
+    }
+    computeScenes();
+    rendered = ""; renderNav();
+    if (parse().name === "overview") renderOverview();
+  } catch (e) {
+    console.error(e);
+    await tell("Smart matching couldn't start", "The model could not be downloaded or run in this browser. Everything else works as before.");
+  } finally { indexing = false; renderSmart(); }
+}
+function renderSmart() {
+  const on = smartOn();
+  $("aiOff").hidden = on;
+  $("aiRun").hidden = !indexing;
+  $("aiOn").hidden = !on || indexing;
+  $("qSmartWrap").hidden = !on;
+  if (on && DATA) {
+    const scenes = new Set(DATA.items.map(d => d.scene).filter(x => x != null)).size;
+    $("aiDone").innerHTML = `${plural(embeds.size, "item")} indexed · <a href="#/review/scenes">${plural(scenes, "same-scene group")}</a>. ` +
+      `To search by what's in a photo, tick <b>By content</b> next to the search box on any review page.`;
+  }
+}
+$("aiStart").onclick = async () => {
+  if (!await ask({ title: "Turn on smart matching?",
+    body: "This downloads an image-recognition model (about 150 MB, once — your browser keeps it) from Hugging Face, and its runtime from jsDelivr. " +
+      "It then runs on this computer to look at every thumbnail; that takes a while for a big library. Your photos never leave this computer.",
+    ok: "Download and turn on" })) return;
+  setFlag("ai");
+  void indexSmart();
+};
+$("aiOffBtn").onclick = async () => {
+  if (!await ask({ title: "Turn smart matching off?", body: "Same-scene groups and search by content go away. The index stays in this browser until you start over.", ok: "Turn off" })) return;
+  localStorage.removeItem("pt:ai");
+  embeds = new Map(); computeScenes(); smartHits = null; $("qSmart").checked = false;
+  rendered = ""; renderSmart(); renderNav(); renderOverview();
+};
 
 /** Open zip(s): scan, read dates, analyse (reusing anything already stored), review. */
 async function load(files: File[], handles?: any[]) {
   files = files.filter(f => f.name.toLowerCase().endsWith(".zip"));
   if (!files.length) return;
   const archiveId = cache.archiveIdOf(files);
-  // One archive at a time: a different archive replaces the stored one.
-  if (session && session.archiveId !== archiveId) await cache.clearAll();
+  // One archive at a time: a different archive replaces the stored one. It is
+  // usually a newer export of the same library, so what was analysed before is
+  // carried over by photo key (only new photos are decoded), and the items that
+  // weren't in the old export are remembered as "new". Queue, kept and deleted
+  // marks live in localStorage by photo key, so they carry over by themselves.
+  let carried: Map<string, cache.Record_> | null = null, prevKeys: Set<string> | null = null;
+  if (session && session.archiveId !== archiveId) {
+    carried = await cache.allRecords(session.archiveId);
+    prevKeys = new Set(session.photos.filter(p => !p.artifact).map(p => p.key));
+    await cache.clearAll();
+  }
   setFlag("exported");
   loading = true;
   if (location.hash !== "#/setup/2") go("#/setup/2");
@@ -800,8 +1324,15 @@ async function load(files: File[], handles?: any[]) {
     await readDates(r.photos, r.sidecarEntries, (d, t) => progress("Reading dates", `${d.toLocaleString()} of ${t.toLocaleString()}`, 0));
     session = { archiveId, files: files.map(f => ({ name: f.name, size: f.size, lastModified: f.lastModified })),
                 handles: handles ?? (session?.archiveId === archiveId ? session.handles : undefined),
-                photos: r.photos.map(metaOf), analysed: false, savedAt: Date.now() };
+                photos: r.photos.map(metaOf), analysed: false, savedAt: Date.now(), metaVersion: META_VERSION,
+                newKeys: prevKeys ? r.photos.filter(p => !p.artifact && !prevKeys!.has(p.key)).map(p => p.key)
+                                  : session?.archiveId === archiveId ? session.newKeys : undefined };
     await cache.putSession(session);
+    if (carried) {
+      const want = new Set(r.photos.map(p => p.key));
+      await cache.putRecords(archiveId, [...carried].filter(([k]) => want.has(k)));
+      carried = null;
+    }
     cache.persist();
     renderSetupBox(2);
 
@@ -824,11 +1355,12 @@ async function load(files: File[], handles?: any[]) {
     await cache.putSession(session);
     const failed = todo.length - analyses.size;
     if (failed) console.log(`${failed} images could not be decoded and are not shown`);
+    await addVideoSigs(analyses);
     showReview(r.photos, analyses);
     loading = false;
     $("progress").hidden = true;
     // Next: the optional extension step, unless it's already handled.
-    go(ext || flag("extSkip") ? "#/review/dupe" : "#/setup/3");
+    go(ext || flag("extSkip") ? "#/overview" : "#/setup/3");
   } catch (e) {
     loading = false;
     progress("Could not read the export", e instanceof Error ? e.message : String(e));
@@ -842,7 +1374,12 @@ async function restore(s: cache.Session) {
   const photos = s.photos.map(photoOf);
   const analyses = new Map<Photo, Analysis>();
   for (const p of photos) { const r = records.get(p.key); if (r) analyses.set(p, fromRecord(p, r)); }
+  await addVideoSigs(analyses);
   showReview(photos, analyses);
+}
+/** Videos get a duplicate signature from their poster frame (see videoSig). */
+async function addVideoSigs(analyses: Map<Photo, Analysis>) {
+  await Promise.all([...analyses].map(async ([p, a]) => { if (a.video && !p.sig) { const s = await videoSig(a); if (s) p.sig = s; } }));
 }
 
 /**
@@ -879,6 +1416,13 @@ function pickWithInput(): Promise<{ files: File[]; handles: any[] } | null> {
 // Choosing files: prefer the picker that returns handles, so the zip can be
 // reopened on later visits without asking.
 $("file").onchange = () => load([...$("file").files]);
+$("file2").onchange = () => load([...$("file2").files]);
+document.querySelector("#newer")!.addEventListener("click", async e => {
+  if (!cache.canPickHandles()) return;
+  e.preventDefault();
+  const picked = await cache.pickWithHandles();
+  if (picked) load(picked.files, picked.handles);
+});
 document.querySelector("#drop label")!.addEventListener("click", async e => {
   if (!cache.canPickHandles()) return;      // fall back to the plain file input
   e.preventDefault();
@@ -1109,7 +1653,7 @@ $("delList").onclick = (e: MouseEvent) => {
   const r = (e.target as HTMLElement).closest<HTMLElement>(".drow"); if (!r || delMode !== "manual") return;
   delPos = +r.dataset.i!; renderDel();
 };
-$("delRead").onclick = () => readLinks();
+$("delRead").onclick = () => readDetails($("delRead"));
 document.addEventListener("keydown", e => {
   if (parse().name !== "delete" || delMode !== "manual" || e.metaKey || e.ctrlKey || e.altKey || modalOpen()) return;
   const k = e.key.toLowerCase(), q = queue();
@@ -1249,22 +1793,28 @@ $("extPause").onclick = () => {
   renderDel();
 };
 
-/** For sessions analysed before links were read: get them from the zip's sidecars. */
-async function readLinks() {
+/**
+ * For sessions read with an older version (no links, or fewer details): re-read
+ * the zip's sidecars. Tiny reads; the analysis itself is kept.
+ */
+const detailsOutdated = () => !!session && (session.metaVersion ?? 0) < META_VERSION;
+async function readDetails(btn?: HTMLButtonElement) {
   if (!session) return;
-  const btn = $("delRead");
-  btn.disabled = true; btn.textContent = "Reading…";
+  const label = btn?.textContent ?? "";
+  if (btn) { btn.disabled = true; btn.textContent = "Reading…"; }
   try {
     if (!lastSidecars && !(await reconnect(true))) return;
     const photos = session.photos.map(photoOf);
     await readDates(photos, lastSidecars!, () => {});
     session.photos = photos.map(metaOf);
+    session.metaVersion = META_VERSION;
     await cache.putSession(session);
     const files = lastFiles;
     await restore(session);
     if (files) await attachEntries(DATA!.items.map(d => d.photo), files);
+    rendered = "";
     route();
-  } finally { btn.disabled = false; btn.textContent = "Read links from the Takeout zip"; }
+  } finally { if (btn) { btn.disabled = false; btn.textContent = label; } }
 }
 
 // ---- Google account ----------------------------------------------------------
@@ -1283,7 +1833,7 @@ const ago = (t: number) => {
 function showQuota(q: SavedQuota | null) {
   const btn = $("quotaBtn");
   if (!account) return;
-  quota = q ? { email: account.email, used: q.usage, limit: q.limit } : null;
+  quota = q ? { email: account.email, used: q.usage, limit: q.limit, driveTrash: q.driveTrash ?? 0 } : null;
   $("meter").hidden = !q; btn.hidden = !!q;
   if (q) {
     $("mUsed").textContent = fmt(q.usage); $("mLimit").textContent = fmt(q.limit);

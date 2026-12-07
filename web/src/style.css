@@ -151,6 +151,30 @@ h1 .opt{font-size:14px; font-weight:500; color:var(--dim); letter-spacing:0; ver
 .ptop .stat{margin:0}
 .filters{gap:16px}
 .pbody{padding:20px 40px 40px}
+
+/* Overview */
+.ovgrid{display:grid; grid-template-columns:repeat(auto-fit, minmax(360px, 1fr)); gap:20px}
+.ovgrid .card h2, .wide > .card h2{margin:0 0 4px; font-size:17px}
+.ovrows{display:flex; flex-direction:column; gap:2px; margin-top:12px}
+.ovrow{display:grid; grid-template-columns:minmax(110px, 1.1fr) 2fr auto; align-items:center; gap:12px;
+  padding:6px 8px; border-radius:8px; color:var(--ink); text-decoration:none; font-size:14px; cursor:pointer;
+  background:none; border:0; text-align:left; font:inherit}
+.ovrow:hover, .ovrow:focus-visible{background:var(--sel)}
+.ovrow .n{color:var(--dim); font-size:12.5px; white-space:nowrap; text-align:right}
+.ovrow .n b{color:var(--ink); font-weight:600}
+.ovbar{display:flex; gap:2px; height:12px; align-items:stretch}
+.ovbar i{display:block; border-radius:0 4px 4px 0; min-width:2px}
+.ovbar i.counts{background:#5b9cff}
+.ovbar i.free{background:#c4883a}
+.legend{display:flex; gap:16px; margin:6px 0 0; font-size:12.5px; color:var(--dim2)}
+.legend span{display:inline-flex; align-items:center; gap:6px}
+.sw{display:inline-block; width:10px; height:10px; border-radius:3px}
+.sw.counts{background:#5b9cff} .sw.free{background:#c4883a}
+.wins{display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:14px; margin-top:12px}
+.win{border:1px solid var(--line); border-radius:12px; padding:14px 16px; display:flex; flex-direction:column; gap:8px; font-size:14px}
+.win b.big{font-size:20px}
+.win p{margin:0; color:var(--ink2); line-height:1.45}
+.win a{align-self:flex-start}
 @media (max-width:700px){ .ptop{padding:14px 18px 10px} .pbody{padding:16px 18px 30px} }
 /* Always in the review header, so the way to the queue never has to be found. */
 #queueBtn{display:inline-flex; align-items:center; gap:8px; white-space:nowrap}
@@ -184,6 +208,7 @@ h1 .opt{font-size:14px; font-weight:500; color:var(--dim); letter-spacing:0; ver
 .badge{position:absolute; top:6px; left:6px; font-size:10.5px; font-weight:700; padding:2px 7px; border-radius:6px;
   background:rgba(0,0,0,.75); color:var(--warn)}
 .badge.keep{background:var(--keep); color:#04150b}
+.cell .fav{position:absolute; bottom:6px; right:8px; color:#ffd54a; font-size:15px; text-shadow:0 1px 3px rgba(0,0,0,.8)}
 .nofree{position:absolute; bottom:6px; right:6px; font-size:10.5px; font-weight:700; padding:2px 7px; border-radius:6px;
   background:rgba(0,0,0,.75); color:var(--dim2)}
 .zoom{position:absolute; top:6px; right:6px; width:34px; height:34px; display:grid; place-items:center; border-radius:8px;
@@ -309,3 +334,21 @@ dt{color:var(--dim)} dd{margin:0; text-align:right}
   .vside{max-height:45vh}
   .ptop{position:static}
 }
+
+/* review progress under each category */
+.navl{position:relative}
+.navp{position:absolute; left:10px; bottom:3px; height:2px; max-width:calc(100% - 20px); background:var(--accent, #5b9cff); opacity:.55; border-radius:1px}
+/* refine row */
+#q{background:#0f1216; color:var(--ink); border:1px solid var(--line); border-radius:8px; padding:7px 10px; min-width:240px; font:inherit; font-size:13.5px}
+#q.active, .filters select.active{border-color:#5b9cff}
+.filters select{max-width:200px}
+/* plan */
+.planrow{margin:12px 0 6px; font-size:14px}
+.planrow input{width:min(360px, 50vw)}
+#planCard .row{margin-top:10px; align-items:center}
+.link.ref{font:inherit; color:#8fb8ff; text-decoration:underline; text-underline-offset:2px}
+
+label.link{color:var(--accent); cursor:pointer; text-decoration:underline; text-underline-offset:2px}
+#aiCard h2 .opt{font-size:12px; font-weight:500; color:var(--dim); margin-left:6px}
+#aiCard .bar{margin:8px 0}
+#aiCard .btn, #aiCard .link{margin-top:8px}

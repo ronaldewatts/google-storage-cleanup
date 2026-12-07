@@ -45,24 +45,44 @@ delete it afterwards so it isn't deployed).
 - `takeout.ts` — reads only the zips' central directories (zip.js, lazy).
   A photo's identity is `key = crc32:size`; later files with the same key are
   Takeout's per-album copies (`artifact`) and are never analysed or deleted.
-  JSON sidecars give `photoTakenTime` and `url` (the item's own Google Photos
-  page). Sidecar matching handles `.supplemental-metadata`, truncated names,
+  JSON sidecars give `photoTakenTime`, `url` (the item's own Google Photos
+  page) and `Meta` (favourite, archived, people, place, imageViews, origin such
+  as a third-party app or a Google creation). Bump `META_VERSION` when reading
+  more, so stored sessions offer to re-read ("Read details"). Sidecar matching handles `.supplemental-metadata`, truncated names,
   `name.ext.supplemental-metadata(N).json` → `name(N).ext`, `-edited` copies and
   Live Photo `.MP4` parts (matched by stem).
 - `analysis.ts` — thumbnail, dhash, 64×64 grey map, blur/mean/std per image;
-  video poster frame + duration (one video at a time). HEIC via `heic.ts`
-  (libheif wasm in a worker pool).
-- `dedup.ts` — dhash LSH + Hamming ≤ 4 + union-find, then a worst-tile split.
-- `cache.ts` — IndexedDB `photo-triage`: `session` (photo list, file handles)
-  and `analysis` (per-photo records keyed `archiveId#key`).
+  video poster frame + duration (one video at a time); `videoSig` gives videos a
+  signature from the poster frame. HEIC via `heic.ts` (libheif wasm in a worker pool).
+- `dedup.ts` — dhash LSH + Hamming ≤ 4 + union-find, then a worst-tile split;
+  every map is also tried turned 90/180/270°, and a `compatible` callback keeps
+  photos from matching videos (and videos of different lengths). `groupBursts`:
+  3+ photos ≤ 2 s apart at the same size.
+- `ai.ts` — optional, opt-in CLIP (transformers.js, lazy chunk) for "Same scene"
+  groups and search by content. The model comes from Hugging Face and the ONNX
+  runtime from jsDelivr (both named in `privacy.html`); nothing is uploaded.
+  Search scores each image against the query minus a neutral prompt.
+- `cache.ts` — IndexedDB `photo-triage`: `session` (photo list, file handles,
+  `newKeys`) and `analysis` (per-photo records keyed `archiveId#key`, and
+  embeddings keyed `emb:archiveId#key`). Opening a different export carries
+  records over by photo key, so a newer Takeout only analyses new photos.
 - `auth.ts` — GIS sign-in that persists (auto_select/FedCM), token client for
   the quota call; per-account values in localStorage.
 - `main.ts` — the whole UI: a sidebar shell and hash routes so the browser's
-  Back button always works (`#/setup/1-3`, `#/review/<filter>`, `#/view/<key>`,
+  Back button always works (`#/setup/1-3`, `#/overview`, `#/review/<filter>`, `#/view/<key>`,
   `#/compare/<group>[/<key>]`, `#/delete`). Viewers step with `replaceState`, so
-  one Back returns to the grid. Queue ("marked")/deleted state lives in
-  localStorage per account, by photo key. The delete page chooses extension or
-  checklist, then shows progress on the same page.
+  one Back returns to the grid. Queue ("marked")/deleted/kept/seen state lives
+  in localStorage per account, by photo key (deleted and kept keep keys the
+  current export lacks). Group ids encode their kind: duplicates from 0, bursts
+  from `BURST`, same scenes from `SCENE`, each with its own keeper rule
+  (`KEEPER`). The Overview has the "Free up space" plan (safest steps first,
+  `PLAN_STEPS`). Review filters: search, person, album, place (0.1° cells),
+  source. The delete page chooses extension or checklist, then shows progress
+  on the same page.
+
+Review categories never suggest favourites or "kept" items (duplicate groups
+keep a favourite as their keeper). Confirmations use the in-app `ask`/`tell`
+dialog, never the browser's confirm/alert.
 
 Files that are parts of one Google Photos item (an edit and its original, a Live
 Photo's still and clip) share a `url`; `showReview` merges them into one entry

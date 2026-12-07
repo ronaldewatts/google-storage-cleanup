@@ -8,6 +8,7 @@ export interface PhotoMeta {
   key: string; path: string; name: string; album: string; year: string;
   size: number; crc: number; ts?: number; artifact: boolean; zipName: string; video?: boolean;
   url?: string;
+  meta?: import("./takeout").Meta;
 }
 export interface Session {
   archiveId: string;
@@ -15,6 +16,8 @@ export interface Session {
   handles?: any[];            // FileSystemFileHandle[] where supported
   photos: PhotoMeta[];
   analysed: boolean;          // true once every photo has a record
+  metaVersion?: number;       // META_VERSION the sidecars were read with
+  newKeys?: string[];         // photo keys that weren't in the export opened before this one
   savedAt: number;
 }
 export interface Record_ {
@@ -57,6 +60,27 @@ export async function getRecord(archiveId: string, photoKey: string): Promise<Re
 }
 export async function putRecord(archiveId: string, photoKey: string, r: Record_) {
   await req((await store("analysis", "readwrite")).put(r, akey(archiveId, photoKey)));
+}
+// Smart-matching embeddings (see ai.ts) share the analysis store under their own
+// prefix, so clearAll() forgets them with everything else.
+const ekey = (archiveId: string, photoKey: string) => `emb:${archiveId}#${photoKey}`;
+export async function allEmbeds(archiveId: string): Promise<Map<string, Float32Array>> {
+  const s = await store("analysis");
+  const p = `emb:${archiveId}#`, range = IDBKeyRange.bound(p, p + "\uffff");
+  const [keys, vals] = await Promise.all([req(s.getAllKeys(range)), req(s.getAll(range))]);
+  return new Map(keys.map((k, i) => [String(k).slice(p.length), vals[i]]));
+}
+export async function putEmbeds(archiveId: string, list: [string, Float32Array][]) {
+  const t = (await db()).transaction("analysis", "readwrite"), s = t.objectStore("analysis");
+  for (const [k, v] of list) s.put(v, ekey(archiveId, k));
+  await new Promise<void>((res, rej) => { t.oncomplete = () => res(); t.onerror = () => rej(t.error); });
+}
+
+/** Store many records at once (carrying analysis over to a newer export). */
+export async function putRecords(archiveId: string, recs: [string, Record_][]) {
+  const t = (await db()).transaction("analysis", "readwrite"), s = t.objectStore("analysis");
+  for (const [k, r] of recs) s.put(r, akey(archiveId, k));
+  await new Promise<void>((res, rej) => { t.oncomplete = () => res(); t.onerror = () => rej(t.error); });
 }
 /** All records for one archive, keyed by photo key. */
 export async function allRecords(archiveId: string): Promise<Map<string, Record_>> {

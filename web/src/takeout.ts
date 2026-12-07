@@ -14,8 +14,22 @@ export interface Photo {
   key: string;         // crc:size — identity of one distinct photo
   ts?: number;         // photoTakenTime (unix seconds) from the JSON sidecar
   url?: string;        // this item's own page on photos.google.com, from the sidecar
+  meta?: Meta;         // more from the sidecar (see Meta)
   sig?: Sig;           // perceptual signature, filled in by analysis
 }
+
+/**
+ * What Google's JSON sidecar says about an item beyond its date and link.
+ * origin: "phone" (Google Photos app backup), "app" (a third-party app such as
+ * Meta's), "drive" (Drive sync), "creation" (an animation/collage Google made),
+ * "web" (uploaded in a browser).
+ */
+export interface Meta {
+  fav?: true; archived?: true; people?: string[]; lat?: number; lng?: number;
+  views?: number; origin?: "phone" | "app" | "drive" | "creation" | "web"; app?: string; device?: string;
+}
+/** Bump when readDates learns to read more, so stored sessions get re-read. */
+export const META_VERSION = 1;
 
 /** Perceptual signature: 64-bit dhash plus a 64x64 greyscale map. */
 export interface Sig { hash: Uint8Array; grey: Uint8Array }
@@ -139,6 +153,7 @@ export async function readDates(photos: Photo[], sidecars: Map<string, zip.FileE
         const ts = Number(j?.photoTakenTime?.timestamp);
         if (ts) p.ts = ts;
         if (typeof j?.url === "string" && j.url.startsWith("https://photos.google.com/")) p.url = j.url;
+        p.meta = metaFrom(j);
       } catch { /* leave undated */ }
       if (++done % 200 === 0) onProgress(done, todo.length);
     }
@@ -148,5 +163,27 @@ export async function readDates(photos: Photo[], sidecars: Map<string, zip.FileE
   const urlOf = new Map<string, string>();
   for (const p of photos) if (p.url) urlOf.set(p.key, p.url);
   for (const p of photos) p.url ??= urlOf.get(p.key);
+  const metaOf = new Map<string, Meta>();
+  for (const p of photos) if (p.meta) metaOf.set(p.key, p.meta);
+  for (const p of photos) p.meta ??= metaOf.get(p.key);
   onProgress(todo.length, todo.length);
+}
+
+function metaFrom(j: any): Meta {
+  const m: Meta = {};
+  if (j?.favorited) m.fav = true;
+  if (j?.archived) m.archived = true;
+  const people = Array.isArray(j?.people) ? j.people.map((x: any) => x?.name).filter((s: any) => typeof s === "string" && s) : [];
+  if (people.length) m.people = people;
+  // geoDataExif is the camera's own position; geoData can be Google's estimate.
+  const g = (Number(j?.geoDataExif?.latitude) || Number(j?.geoDataExif?.longitude)) ? j.geoDataExif : j?.geoData;
+  if (Number(g?.latitude) || Number(g?.longitude)) { m.lat = Number(g.latitude); m.lng = Number(g.longitude); }
+  if (j?.imageViews != null) m.views = Number(j.imageViews) || 0;
+  const o = j?.googlePhotosOrigin ?? {};
+  if (o.thirdPartyApp) { m.origin = "app"; m.app = String(o.thirdPartyApp.appName || "another app"); }
+  else if (o.composition) m.origin = "creation";
+  else if (o.driveSync) m.origin = "drive";
+  else if (o.mobileUpload) { m.origin = "phone"; if (o.mobileUpload.deviceType) m.device = String(o.mobileUpload.deviceType); }
+  else if (o.webUpload) m.origin = "web";
+  return m;
 }

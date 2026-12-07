@@ -13,7 +13,7 @@
 declare const google: any;
 
 export interface Account { email: string; name: string; picture: string }
-export interface Quota { usage: number; limit: number }
+export interface Quota { usage: number; limit: number; driveTrash?: number }
 
 export const CLIENT_ID: string = import.meta.env.VITE_GOOGLE_CLIENT_ID ?? "";
 const KEY = "account";
@@ -126,7 +126,8 @@ export async function fetchQuota(email: string, interactive: boolean): Promise<S
   if (r.status === 401) { localStorage.removeItem(tokenKey(email)); return fetchQuota(email, interactive); }
   if (!r.ok) throw new Error(`Drive returned ${r.status}`);
   const q = (await r.json()).storageQuota;
-  const out = { usage: Number(q.usage), limit: Number(q.limit), at: Date.now() };
+  // usageInDriveTrash: space Drive's Trash still uses (it counts toward the same 15 GB).
+  const out = { usage: Number(q.usage), limit: Number(q.limit), driveTrash: Number(q.usageInDriveTrash ?? 0), at: Date.now() };
   localStorage.setItem(quotaKey(email), JSON.stringify(out));
   return out;
 }

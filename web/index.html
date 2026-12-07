@@ -81,8 +81,10 @@
         <div class="card" id="loaded" hidden>
           <div class="row spread">
             <div><b id="loadedText"></b><p class="stat">Your review is saved in this browser.</p></div>
-            <a class="btn primary" href="#/review/dupe">Start reviewing</a>
+            <a class="btn primary" href="#/overview">Start reviewing</a>
           </div>
+          <p class="stat">Made a newer Takeout? <label class="link" id="newer">Open it<input id="file2" type="file" accept=".zip" multiple hidden></label>
+            — only new photos are analysed, and your queue, kept and deleted marks carry over.</p>
         </div>
       </div>
 
@@ -104,7 +106,7 @@
             <a href="./extension.html" target="_blank">More about the extension</a></p>
         </div>
         <div class="row" id="s3Actions">
-          <a class="btn" href="#/review/dupe" id="skipExt">Skip — I'll delete by hand</a>
+          <a class="btn" href="#/overview" id="skipExt">Skip — I'll delete by hand</a>
           <span class="stat">You can install it later from <b>Setup &amp; extension</b>.</span>
         </div>
       </div>
@@ -114,6 +116,57 @@
   </section>
 
   <!-- ---- Review: one category at a time ---- -->
+  <!-- ---- Overview: where the space goes ---- -->
+  <section class="pg" id="pOverview" hidden>
+    <div class="wide">
+      <div><h1>Overview</h1><p class="lead" id="ovLead"></p></div>
+      <div class="status" id="ovUpgrade" hidden>
+        <span><b>New: read more from your export</b> — favourites, albums, people, places, where photos came from and
+          how often they were viewed. Takes a few seconds; your review is kept.</span>
+        <button class="btn primary" id="ovRead">Read details</button>
+      </div>
+      <div class="card" id="planCard">
+        <h2>Free up space</h2>
+        <p class="stat">A plan that takes the safest items first — extra copies, burst shots, accidental clips — and only
+          then bigger decisions. Favourites and items you chose to keep are never included.</p>
+        <label class="lbl planrow">Free up <input type="range" id="planGoal"> <b id="planGoalTxt"></b></label>
+        <div class="ovrows" id="planRows"></div>
+        <div class="row"><p class="stat grow" id="planSum"></p><button class="btn primary" id="planQueue">Queue this plan</button></div>
+      </div>
+      <div class="ovgrid">
+        <div class="card">
+          <h2>Where your space goes</h2>
+          <p class="stat">Only items that use storage (taken from June 2021 on). Categories overlap, so they don't add up.</p>
+          <div class="ovrows" id="ovCats"></div>
+        </div>
+        <div class="card">
+          <h2>By year</h2>
+          <p class="legend"><span><i class="sw counts"></i>Uses storage</span><span><i class="sw free"></i>Free (before June 2021)</span></p>
+          <div class="ovrows" id="ovYears"></div>
+        </div>
+      </div>
+      <div class="card"><h2>Quick wins</h2><div class="wins" id="ovWins"></div></div>
+      <div class="card" id="aiCard">
+        <h2>Smart matching <span class="opt">optional</span></h2>
+        <div id="aiOff">
+          <p class="stat">An image-recognition model, run in this browser, can find <b>shots of the same scene</b> (not just
+            copies) and let you <b>search by what's in a photo</b> ("beach", "receipt", "dog"). It's a one-time download of
+            about 150 MB; your photos never leave this computer.</p>
+          <button class="btn" id="aiStart">Turn on smart matching</button>
+        </div>
+        <div id="aiRun" hidden>
+          <p class="stat" id="aiText">Starting…</p>
+          <div class="bar big"><i id="aiBar"></i></div>
+          <p class="stat">You can keep reviewing meanwhile. If the tab closes, it continues where it stopped next time.</p>
+        </div>
+        <div id="aiOn" hidden>
+          <p class="stat" id="aiDone"></p>
+          <button class="link" id="aiOffBtn">Turn off</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <section class="pg" id="pReview" hidden>
     <div class="ptop">
       <div class="row">
@@ -128,6 +181,16 @@
         <label class="lbl">Year <select id="year"></select></label>
         <label class="lbl">Month <select id="month"></select></label>
         <label class="lbl">Sort <select id="sort"></select></label>
+      </div>
+      <div class="row filters">
+        <input type="search" id="q" placeholder="Search file names, albums, people" aria-label="Search">
+        <label class="check" id="qSmartWrap" hidden title="Search by what's in the photo (smart matching)"><input type="checkbox" id="qSmart"> By content</label>
+        <span class="stat" id="qStatus"></span>
+        <label class="lbl" id="fPersonWrap">Person <select id="fPerson"></select></label>
+        <label class="lbl" id="fAlbumWrap">Album <select id="fAlbum"></select></label>
+        <label class="lbl" id="fPlaceWrap">Place <select id="fPlace"></select></label>
+        <label class="lbl" id="fSourceWrap">Source <select id="fSource"></select></label>
+        <button class="link" id="clearRefine" hidden>Clear filters</button>
       </div>
     </div>
     <div class="pbody">
@@ -249,6 +312,7 @@
     <dl id="vFacts"></dl>
     <button class="btn primary" id="vQueue"></button>
     <button class="btn" id="vKeepNext">Keep and go to next <kbd>K</kbd></button>
+    <button class="btn" id="vKeepAlways"></button>
     <a class="btn" id="vCompare" hidden></a>
     <a class="btn" id="vOpen" target="_blank" rel="noopener" hidden>Open in Google Photos ↗</a>
     <p class="stat vkeys">← → move · <kbd>D</kbd> queue · click the photo to zoom 1:1 · Esc or the browser's Back returns</p>

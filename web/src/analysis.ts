@@ -78,6 +78,21 @@ async function headerDims(blob: Blob): Promise<[number, number] | null> {
   return null;
 }
 
+/**
+ * A duplicate signature for a video, from its stored poster frame. Not stored:
+ * it's cheap, and older records have none. Skips videos the browser couldn't
+ * open (they share one placeholder image, which must never "match").
+ */
+export async function videoSig(a: Analysis): Promise<Sig | null> {
+  if (!a.video || !a.w || !a.duration) return null;
+  try {
+    const bmp = await createImageBitmap(await (await fetch(a.url)).blob());
+    const sig = { hash: dhash(grey(bmp, 9, 8)), grey: grey(bmp, 64, 64) };
+    bmp.close();
+    return sig;
+  } catch { return null; }
+}
+
 /** Rebuild an Analysis from a stored record (no decoding). */
 export function fromRecord(p: Photo, r: Record_): Analysis {
   const sig = { hash: r.hash, grey: r.grey };
