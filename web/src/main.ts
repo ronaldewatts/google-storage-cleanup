@@ -217,24 +217,28 @@ const firstStep = () => !step1Done() ? 1 : !step2Done() ? 2 : (!step3Done() && !
 /** Where to go after the optional steps: the next one still open, else the overview. */
 const afterSetup = () => (firstStep() === 4 ? "#/setup/4" : DATA ? "#/overview" : `#/setup/${firstStep() || 2}`);
 
+/** The setup steps, as a row at the top of the Setup page (the step shown is highlighted). */
 function renderSetupBox(cur = 0) {
-  if (setupFinished() && cur === 0) { $("setupBox").innerHTML = ""; return; }
+  if (!cur) { const r = parse(); if (r.name !== "setup") return; cur = Math.min(4, Math.max(1, +(r.a ?? 1) || 1)); }
   const done = [step1Done(), step2Done(), step3Done(), step4Done()];
   const labels = ["Export from Takeout", "Open your export", "Delete helper", "Smart matching"];
-  const next = firstStep();
-  $("setupBox").innerHTML = `<div class="setup"><div class="row spread"><b>Get set up</b><span class="stat">${done.filter(Boolean).length} of 4</span></div>
-    <div class="bar" style="margin:-2px 0 6px"><i style="width:${Math.round(done.filter(Boolean).length * 100 / 4)}%"></i></div>
-    <ol>${labels.map((l, i) => {
-      const n = i + 1, st = done[i] ? "done" : (n === (cur || next) ? "cur" : "");
-      return `<li><a href="#/setup/${n}" class="${st}"${n === cur ? ' aria-current="step"' : ""}><span class="o">${done[i] ? "✓" : ""}</span>
-        <span>${l}${n >= 3 ? ' <span class="opt">optional</span>' : ""}</span></a></li>`;
-    }).join("")}</ol></div>`;
+  $("setupSteps").innerHTML = labels.map((l, i) => {
+    const n = i + 1;
+    return `<li><a href="#/setup/${n}" class="${done[i] ? "done" : ""}${n === cur ? " cur" : ""}"${n === cur ? ' aria-current="step"' : ""}>
+      <span class="o">${done[i] ? "✓" : n}</span><span>${l}${n >= 3 ? ' <span class="opt">optional</span>' : ""}</span></a></li>`;
+  }).join("");
 }
 
 // ---- sidebar ----------------------------------------------------------------------
 const onlyCountsOn = () => $("onlyCounts").checked;
 function renderNav() {
   const cur = location.hash;
+  // Setup sits with the Overview; while steps are open it says how many are done.
+  const setupLink = () => {
+    const n = [step1Done(), step2Done(), step3Done() || flag("extSkip"), step4Handled()].filter(Boolean).length;
+    const href = `#/setup/${firstStep() || 1}`;
+    return `<a class="navl" href="${href}"${cur.startsWith("#/setup") ? ' aria-current="page"' : ""}><span>Setup</span><span class="n">${n < 4 ? `${n} of 4` : ""}</span></a>`;
+  };
   const link = (href: string, label: string, n = "", extra = "") =>
     `<a class="navl" href="${href}"${cur === href || (href === "#/delete" && cur.startsWith("#/delete")) ? ' aria-current="page"' : ""}>` +
     `<span>${label}</span><span class="n">${n}</span>${extra}</a>`;
@@ -254,13 +258,16 @@ function renderNav() {
     const prog = (k: string) => counts[k] ? `<i class="navp" style="width:${(100 * done[k] / counts[k]).toFixed(1)}%"></i>` : "";
     // Empty categories are left out to keep the list short (Duplicates and Everything always show).
     const showK = (k: string) => counts[k] > 0 || k === "dupe" || k === "all" || k === "marked" || cur === `#/review/${k}`;
+    // The top group: where you are, what's waiting to be deleted, and setup.
+    const left = queue(true).filter(d => !deleted.has(d.idx)).length;
     html += link("#/overview", "Overview");
+    html += `<a class="navl" href="#/delete"${cur.startsWith("#/delete") ? ' aria-current="page"' : ""}><span>Delete queue</span>` +
+      `<span class="qbadge${left ? " on" : ""}">${left.toLocaleString()}</span></a>`;
+    html += setupLink();
     html += `<p class="navh">Review</p>` + REVIEW_NAV.filter(showK).map(k => link(`#/review/${k}`, FILTERS[k].label, counts[k].toLocaleString(), prog(k))).join("");
     html += `<p class="navh">Your lists</p>` + LIST_NAV.filter(showK).map(k => link(`#/review/${k}`, FILTERS[k].label, counts[k].toLocaleString())).join("");
-    const left = queue(true).filter(d => !deleted.has(d.idx)).length;
-    html += `<p class="navh">Finish</p>` + link("#/delete", "Delete queue", left ? left.toLocaleString() : "");
   }
-  html += link(`#/setup/${firstStep() || 3}`, "Setup");
+  if (!DATA) html += setupLink();
   $("sideNav").innerHTML = html;
 }
 
