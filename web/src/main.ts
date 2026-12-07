@@ -993,7 +993,7 @@ function renderDel() {
   $("extTest").disabled = !todo.length;
   $("extResult").hidden = !extStatus || delMode !== "choose";
   $("extResult").textContent = extStatus;
-  $("extResult").classList.toggle("ok", extStatus.startsWith("Test passed") || (extStatus.startsWith("Finished") && !extStatus.includes("skipped")));
+  $("extResult").classList.toggle("ok", extStatus.startsWith("Test passed") || (extStatus.startsWith("Finished") && !/skipped|not found/.test(extStatus)));
   $("extStatus").textContent = delMode === "auto" ? `· ${extStatus}` : "";
   const isPaused = extPaused || (fallbackPaused && !extPort);
   $("runTitle").textContent = extDry ? "Testing on 3 — nothing is deleted" : isPaused ? "Paused" : pausePending ? "Pausing…" : "Deleting automatically";
@@ -1158,6 +1158,13 @@ async function runExt(dryRun: boolean, resuming = false) {
   if (extPort) return;                               // a second click while the dialog was open
   const byK = new Map(items.map(d => [d.key, d]));
   let done = 0, failedRow = 0, nDel = 0, nFail = 0, lastReason = "";
+  // "Missing" = Google says the item doesn't exist: already deleted (an older
+  // Takeout) - or Chrome is on a different Google account, where every item looks
+  // missing. So until one item in this run is found (deleted or checked), missing
+  // items are held back; 3 in a row before that means "check the account".
+  let found = false, nGone = 0, missRow = 0, wrongAccount = false;
+  const held: Item[] = [];
+  const markGone = (x: Item) => { if (!dryRun) { deleted.add(x.idx); saveDeleted(); paint(x.idx); } nGone++; };
   extPort = rt().connect(EXT_ID);
   delMode = "auto"; extDry = dryRun; extPaused = pausePending = fallbackPaused = false;
   extStatus = "Starting… a Google Photos tab opens and works through the queue.";
@@ -1169,13 +1176,21 @@ async function runExt(dryRun: boolean, resuming = false) {
       if (m.status === "working") { extWorking = d.key; extStatus = `${dryRun ? "Checking" : "Deleting"} ${d.name}… (${done + 1} of ${items.length})`; }
       else {
         done++; extWorking = "";
-        if (m.status === "deleted") { deleted.add(d.idx); saveDeleted(); paint(d.idx); failedRow = 0; nDel++; }
-        else if (m.status === "checked") failedRow = 0;
-        else {
+        if (m.status === "deleted" || m.status === "checked") {
+          if (m.status === "deleted") { deleted.add(d.idx); saveDeleted(); paint(d.idx); nDel++; }
+          failedRow = 0; missRow = 0;
+          if (!found) { found = true; held.splice(0).forEach(markGone); }
+        } else if (m.status === "missing") {
+          if (found) markGone(d);
+          else if (held.push(d), ++missRow >= 3) {
+            wrongAccount = true; extPort?.postMessage({ type: "stop" });
+          }
+        } else {
           skipped.add(d.idx); failedRow++; nFail++; lastReason = `${d.name}: ${m.reason}`;
           console.warn("deleter:", d.name, m.status, m.reason);
         }
-        extStatus = `${done} of ${items.length}` + (m.reason ? ` · ${d.name}: ${m.reason}` : "");
+        extStatus = `${done} of ${items.length}` + (nGone ? ` · ${nGone} already gone` : "") +
+          (m.reason && m.status !== "missing" ? ` · ${d.name}: ${m.reason}` : "");
         // Something systematic (wrong account, Google changed its page): stop rather than skip everything.
         if (failedRow >= 3) { extPort?.postMessage({ type: "stop" }); extStatus += " · stopping after 3 failures in a row"; }
       }
@@ -1184,9 +1199,18 @@ async function runExt(dryRun: boolean, resuming = false) {
       extStatus = "Paused. Resume whenever you like.";
       extWorking = ""; extPort?.disconnect(); extPort = null; pausePending = false;
     } else if (m.type === "done") {
-      extStatus = dryRun
-        ? (nFail ? `Test: ${nFail} of ${items.length} failed — ${lastReason}` : `Test passed: ${done} items open and show Move to trash. Nothing was deleted.`)
-        : `${m.stopped ? "Stopped" : "Finished"}: ${nDel} moved to Trash` + (nFail ? `, ${nFail} skipped (last: ${lastReason})` : "");
+      // Held items never confirmed by a found one: can't tell "gone" from "wrong account".
+      for (const x of held) skipped.add(x.idx);
+      const gone = nGone ? `, ${nGone} ${nGone === 1 ? "was" : "were"} already gone` : "";
+      extStatus = wrongAccount
+        ? `Stopped: the first ${held.length} items weren't found in Google Photos. Is Chrome signed into the Google account this export came from? ` +
+          `If they were deleted already, mark them done with the checklist.`
+        : dryRun
+        ? (nFail || held.length ? `Test: ${nFail + held.length} of ${items.length} didn't open — ${lastReason || "not found in Google Photos"}`
+          : `Test passed: ${done} items open and show Move to trash. Nothing was deleted.` + (nGone ? ` (${nGone} already gone)` : ""))
+        : `${m.stopped ? "Stopped" : "Finished"}: ${nDel} moved to Trash${gone}` +
+          (nFail ? `, ${nFail} skipped (last: ${lastReason})` : "") +
+          (held.length ? `, ${held.length} not found (already deleted, or a different Google account?)` : "");
       if (dryRun) for (const x of items) skipped.delete(x.idx);
       extWorking = "";
       extPort?.disconnect(); extPort = null; delMode = "choose";

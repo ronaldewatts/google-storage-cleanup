@@ -118,6 +118,19 @@ async function trashHere(id, dryRun) {
   if (!location.pathname.endsWith(`/photo/${id}`))
     return { status: "missing", reason: "link no longer opens this item — already deleted?" };
 
+  // A photo that no longer exists (e.g. from an older Takeout) keeps its URL and
+  // even a trash button, but Google shows a "Photo not found" message over a
+  // spinner. Wait for that message or for the item itself to appear, and never
+  // press anything on a not-found page.
+  const notFound = () => /\b(photo|video|item) not found\b/i.test(document.body?.innerText || "");
+  const shown = () => [...document.querySelectorAll("img, video")].some(m => {
+    const r = m.getBoundingClientRect();
+    return r.width > 150 && r.height > 150 && visible(m) && (m.tagName === "VIDEO" || m.naturalWidth > 100);
+  });
+  const seen = await waitFor(() => notFound() ? "missing" : shown() ? "shown" : null, 12000);
+  if (seen === "missing" || notFound())
+    return { status: "missing", reason: "Google says it was not found — already deleted?" };
+
   const trashBtn = await waitFor(() => [...document.querySelectorAll('button[aria-label="Move to trash"]')].find(visible), 12000);
   if (!trashBtn) return { status: "failed", reason: "no Move to trash button (signed into the right account?)" };
   if (dryRun) return { status: "checked" };

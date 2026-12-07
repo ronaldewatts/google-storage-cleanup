@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Photo Triage — Google Photos deleter",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Moves the photos you marked in Photo Triage to Google Photos Trash, one at a time, in a tab you can watch.",
   "homepage_url": "http://localhost:5173/",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtSTIM0AniAixgYVemQwvGwcQroBC2EzEx6aI97BCrngtFdGYMPHfiaUASWSsXjj6l54N/xDfsnA8Doblys/Bzi9xoT38LfptqaUdkikMjbqrzVQRUFkiuXbJ91Xiv0br47Nps6wiJI1+C806ssQAyXMu+KDPMaUXn3iqwfh86QDGoH0gAkRjQWrjOvIfLRCd2OSc0GiXnK6Jo8oWyBJr2uXmMkrge+H/cIMwGRAGSxHzzMyYaN6KJK26p1Q1Bj7xvxQ6wanT5xyVh478o13yEiQlcvxR8sgK4Jst6mC1Y0eNOVQaeCvtL8b+HlNz5o+bKEXzhHaVNZVAWfqj7cOrlQIDAQAB",
