@@ -107,7 +107,34 @@
         </div>
         <div class="row" id="s3Actions">
           <a class="btn" href="#/overview" id="skipExt">Skip — I'll delete by hand</a>
-          <span class="stat">You can install it later from <b>Setup &amp; extension</b>.</span>
+          <span class="stat">You can install it later from <b>Setup</b> in the sidebar.</span>
+        </div>
+      </div>
+
+      <div id="s4" class="step" hidden>
+        <h1>Find similar scenes and search by content? <span class="opt">optional</span></h1>
+        <p class="lead">An image-recognition model, run in this browser, can find <b>shots of the same scene</b> (not just
+          copies — a cropped version, a step to the side) and let you <b>search by what's in a photo</b>
+          ("beach", "receipt", "dog").</p>
+        <div class="card" id="aiCard">
+          <div id="aiOff">
+            <p>It's a one-time download of about 150 MB: the model from <b>Hugging Face</b> and the code that runs it from
+              <b>jsDelivr</b>. Your browser keeps both. Indexing then runs on this computer — your photos never leave it.</p>
+            <button class="btn primary" id="aiStart">Download and turn on</button>
+          </div>
+          <div id="aiRun" hidden>
+            <p class="stat" id="aiText">Starting…</p>
+            <div class="bar big"><i id="aiBar"></i></div>
+            <p class="stat">You can keep reviewing meanwhile. If the tab closes, it continues where it stopped next time.</p>
+          </div>
+          <div id="aiOn" hidden>
+            <p class="stat" id="aiDone"></p>
+            <button class="link" id="aiOffBtn">Turn off</button>
+          </div>
+        </div>
+        <div class="row" id="s4Actions">
+          <a class="btn" href="#/overview" id="aiNext">Skip — not now</a>
+          <span class="stat">You can turn it on later from <b>Setup</b> in the sidebar.</span>
         </div>
       </div>
 
@@ -146,23 +173,6 @@
         </div>
       </div>
       <div class="card"><h2>Quick wins</h2><div class="wins" id="ovWins"></div></div>
-      <div class="card" id="aiCard">
-        <h2>Smart matching <span class="opt">optional</span></h2>
-        <div id="aiOff">
-          <p class="stat">An image-recognition model, run in this browser, can find <b>shots of the same scene</b> (not just
-            copies) and let you <b>search by what's in a photo</b> ("beach", "receipt", "dog"). It's a one-time download of
-            about 150 MB; your photos never leave this computer.</p>
-          <button class="btn" id="aiStart">Turn on smart matching</button>
-        </div>
-        <div id="aiRun" hidden>
-          <p class="stat" id="aiText">Starting…</p>
-          <div class="bar big"><i id="aiBar"></i></div>
-          <p class="stat">You can keep reviewing meanwhile. If the tab closes, it continues where it stopped next time.</p>
-        </div>
-        <div id="aiOn" hidden>
-          <p class="stat" id="aiDone"></p>
-          <button class="link" id="aiOffBtn">Turn off</button>
-        </div>
       </div>
     </div>
   </section>

@@ -58,7 +58,7 @@ delete it afterwards so it isn't deployed).
   every map is also tried turned 90/180/270°, and a `compatible` callback keeps
   photos from matching videos (and videos of different lengths). `groupBursts`:
   3+ photos ≤ 2 s apart at the same size.
-- `ai.ts` — optional, opt-in CLIP (transformers.js, lazy chunk) for "Same scene"
+- `ai.ts` — optional, opt-in (setup step 4) CLIP (transformers.js, lazy chunk) for "Same scene"
   groups and search by content. The model comes from Hugging Face and the ONNX
   runtime from jsDelivr (both named in `privacy.html`); nothing is uploaded.
   Search scores each image against the query minus a neutral prompt.
@@ -69,7 +69,7 @@ delete it afterwards so it isn't deployed).
 - `auth.ts` — GIS sign-in that persists (auto_select/FedCM), token client for
   the quota call; per-account values in localStorage.
 - `main.ts` — the whole UI: a sidebar shell and hash routes so the browser's
-  Back button always works (`#/setup/1-3`, `#/overview`, `#/review/<filter>`, `#/view/<key>`,
+  Back button always works (`#/setup/1-4`, `#/overview`, `#/review/<filter>`, `#/view/<key>`,
   `#/compare/<group>[/<key>]`, `#/delete`). Viewers step with `replaceState`, so
   one Back returns to the grid. Queue ("marked")/deleted/kept/seen state lives
   in localStorage per account, by photo key (deleted and kept keep keys the

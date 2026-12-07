@@ -210,20 +210,24 @@ const setFlag = (k: string) => localStorage.setItem("pt:" + k, "1");
 const step1Done = () => flag("exported") || !!session || !!DATA;
 const step2Done = () => !!DATA;
 const step3Done = () => !!ext;
-const setupFinished = () => step1Done() && step2Done() && (step3Done() || flag("extSkip"));
-const firstStep = () => !step1Done() ? 1 : !step2Done() ? 2 : (!step3Done() && !flag("extSkip")) ? 3 : 0;
+const step4Done = () => flag("ai");
+const step4Handled = () => step4Done() || flag("aiSkip");
+const setupFinished = () => step1Done() && step2Done() && (step3Done() || flag("extSkip")) && step4Handled();
+const firstStep = () => !step1Done() ? 1 : !step2Done() ? 2 : (!step3Done() && !flag("extSkip")) ? 3 : !step4Handled() ? 4 : 0;
+/** Where to go after the optional steps: the next one still open, else the overview. */
+const afterSetup = () => (firstStep() === 4 ? "#/setup/4" : DATA ? "#/overview" : `#/setup/${firstStep() || 2}`);
 
 function renderSetupBox(cur = 0) {
   if (setupFinished() && cur === 0) { $("setupBox").innerHTML = ""; return; }
-  const done = [step1Done(), step2Done(), step3Done()];
-  const labels = ["Export from Takeout", "Open your export", "Delete helper"];
+  const done = [step1Done(), step2Done(), step3Done(), step4Done()];
+  const labels = ["Export from Takeout", "Open your export", "Delete helper", "Smart matching"];
   const next = firstStep();
-  $("setupBox").innerHTML = `<div class="setup"><div class="row spread"><b>Get set up</b><span class="stat">${done.filter(Boolean).length} of 3</span></div>
-    <div class="bar" style="margin:-2px 0 6px"><i style="width:${Math.round(done.filter(Boolean).length * 100 / 3)}%"></i></div>
+  $("setupBox").innerHTML = `<div class="setup"><div class="row spread"><b>Get set up</b><span class="stat">${done.filter(Boolean).length} of 4</span></div>
+    <div class="bar" style="margin:-2px 0 6px"><i style="width:${Math.round(done.filter(Boolean).length * 100 / 4)}%"></i></div>
     <ol>${labels.map((l, i) => {
       const n = i + 1, st = done[i] ? "done" : (n === (cur || next) ? "cur" : "");
       return `<li><a href="#/setup/${n}" class="${st}"${n === cur ? ' aria-current="step"' : ""}><span class="o">${done[i] ? "✓" : ""}</span>
-        <span>${l}${n === 3 ? ' <span class="opt">optional</span>' : ""}</span></a></li>`;
+        <span>${l}${n >= 3 ? ' <span class="opt">optional</span>' : ""}</span></a></li>`;
     }).join("")}</ol></div>`;
 }
 
@@ -256,7 +260,7 @@ function renderNav() {
     const left = queue(true).filter(d => !deleted.has(d.idx)).length;
     html += `<p class="navh">Finish</p>` + link("#/delete", "Delete queue", left ? left.toLocaleString() : "");
   }
-  html += link(`#/setup/${firstStep() || 3}`, "Setup &amp; extension");
+  html += link(`#/setup/${firstStep() || 3}`, "Setup");
   $("sideNav").innerHTML = html;
 }
 
@@ -1041,7 +1045,7 @@ function route() {
 
   let setupStep = 0;
   if (r.name === "setup") {
-    setupStep = Math.min(3, Math.max(1, +(r.a ?? 1) || 1));
+    setupStep = Math.min(4, Math.max(1, +(r.a ?? 1) || 1));
     show("pSetup"); renderSetup(setupStep); window.scrollTo(0, 0);
   } else if (r.name === "overview") {
     show("pOverview"); renderOverview(); window.scrollTo(0, 0);
@@ -1072,8 +1076,9 @@ window.addEventListener("hashchange", route);
 // ---- setup page -----------------------------------------------------------------------
 let loading = false;
 function renderSetup(n: number) {
-  $("sEyebrow").textContent = `Setup · step ${n} of 3` + (n === 3 ? " · optional" : "");
-  for (const i of [1, 2, 3]) $("s" + i).hidden = i !== n;
+  $("sEyebrow").textContent = `Setup · step ${n} of 4` + (n >= 3 ? " · optional" : "");
+  for (const i of [1, 2, 3, 4]) $("s" + i).hidden = i !== n;
+  if (n === 4) renderSmart();
   if (n === 2) {
     $("drop").hidden = loading || !!DATA;
     $("loaded").hidden = loading || !DATA;
@@ -1096,7 +1101,8 @@ function renderExtSetup() {
     ? `<span><b>Installed — you're all set</b> (version ${esc(ext.version)}). The delete page can now move your queue to Google Photos Trash for you.</span>`
     : `<span>Waiting for the extension… this page notices on its own when it's installed.</span>`;
   skip.textContent = ext ? (DATA ? "Continue to review →" : "Continue →") : "Skip — I'll delete by hand";
-  skip.href = DATA ? lastReview : `#/setup/${firstStep() || 2}`;
+  // Next: the optional smart-matching step if it hasn't been answered, else onwards.
+  skip.href = !step4Handled() ? "#/setup/4" : DATA ? "#/overview" : `#/setup/${firstStep() || 2}`;
   skip.classList.toggle("primary", !!ext);
   // While this step is open, keep checking: installing happens in another tab.
   clearInterval(extPoll);
@@ -1278,19 +1284,25 @@ function renderSmart() {
   $("aiRun").hidden = !indexing;
   $("aiOn").hidden = !on || indexing;
   $("qSmartWrap").hidden = !on;
+  $("aiNext").textContent = on ? (DATA ? "Continue to the overview →" : "Continue →") : "Skip — not now";
+  $("aiNext").classList.toggle("primary", on);
+  if (on && !DATA) $("aiDone").textContent = "Turned on. Your photos are indexed once your export is open.";
   if (on && DATA) {
     const scenes = new Set(DATA.items.map(d => d.scene).filter(x => x != null)).size;
     $("aiDone").innerHTML = `${plural(embeds.size, "item")} indexed · <a href="#/review/scenes">${plural(scenes, "same-scene group")}</a>. ` +
       `To search by what's in a photo, tick <b>By content</b> next to the search box on any review page.`;
   }
 }
-$("aiStart").onclick = async () => {
-  if (!await ask({ title: "Turn on smart matching?",
-    body: "This downloads an image-recognition model (about 150 MB, once — your browser keeps it) from Hugging Face, and its runtime from jsDelivr. " +
-      "It then runs on this computer to look at every thumbnail; that takes a while for a big library. Your photos never leave this computer.",
-    ok: "Download and turn on" })) return;
+// The step's own text names what is downloaded and from where; the button is the consent.
+$("aiStart").onclick = () => {
   setFlag("ai");
-  void indexSmart();
+  renderSetupBox(parse().name === "setup" ? 4 : 0); renderNav();
+  if (DATA) void indexSmart(); else renderSmart();
+};
+$("aiNext").onclick = (e: Event) => {
+  e.preventDefault();
+  if (!smartOn()) setFlag("aiSkip");
+  go(DATA ? "#/overview" : `#/setup/${firstStep() || 2}`);
 };
 $("aiOffBtn").onclick = async () => {
   if (!await ask({ title: "Turn smart matching off?", body: "Same-scene groups and search by content go away. The index stays in this browser until you start over.", ok: "Turn off" })) return;
@@ -1360,7 +1372,7 @@ async function load(files: File[], handles?: any[]) {
     loading = false;
     $("progress").hidden = true;
     // Next: the optional extension step, unless it's already handled.
-    go(ext || flag("extSkip") ? "#/overview" : "#/setup/3");
+    go(ext || flag("extSkip") ? afterSetup() : "#/setup/3");
   } catch (e) {
     loading = false;
     progress("Could not read the export", e instanceof Error ? e.message : String(e));

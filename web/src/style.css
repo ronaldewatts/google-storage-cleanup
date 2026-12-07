@@ -352,3 +352,6 @@ label.link{color:var(--accent); cursor:pointer; text-decoration:underline; text-
 #aiCard h2 .opt{font-size:12px; font-weight:500; color:var(--dim); margin-left:6px}
 #aiCard .bar{margin:8px 0}
 #aiCard .btn, #aiCard .link{margin-top:8px}
+#s4Actions{margin-top:16px}
+#aiCard > div{display:flex; flex-direction:column; gap:10px; align-items:flex-start}
+#aiCard .bar{align-self:stretch}
