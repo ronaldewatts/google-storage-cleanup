@@ -89,7 +89,20 @@ select.active{border-color:var(--accent); color:var(--accent)}
 #who{display:flex; flex-direction:column; gap:8px; align-items:flex-start}
 .whoRow{display:flex; gap:8px; align-items:center; font-size:13px; color:var(--dim2); word-break:break-all}
 #avatar{width:24px; height:24px; border-radius:50%}
-#projection{margin:0; font-size:13px; color:#9ec5ff}
+/* Storage meter: one reading, with the queue's share of it hatched at the end of the bar. */
+#meter{width:100%; display:flex; flex-direction:column; gap:6px; font-size:13px}
+#meter[hidden]{display:none}
+.mhead, .mline{display:flex; justify-content:space-between; align-items:baseline; gap:8px}
+.mhead{color:var(--muted); font-size:12px}
+#quotaRefresh{font-size:12px; color:var(--muted)}
+#quotaRefresh:hover{color:var(--ink)}
+.mbar{height:8px; border-radius:999px; background:#262c36; overflow:hidden; display:flex}
+.mbar i{display:block; height:100%}
+#mKeep{background:var(--accent)}
+#mFrees{background:repeating-linear-gradient(135deg, var(--queue) 0 3px, transparent 3px 6px)}
+.mbar.high #mKeep{background:#f0b44c}
+#mPct{color:var(--muted)}
+#projection{margin:0; font-size:12px; color:var(--queue)}
 #projection:empty{display:none}
 #sideFoot .stat{margin:0}
 
@@ -278,7 +291,7 @@ dt{color:var(--dim)} dd{margin:0; text-align:right}
   #side{flex-direction:row; flex-wrap:wrap; align-items:center; gap:8px; padding:10px 12px; border-right:0; border-bottom:1px solid var(--line)}
   #brand{padding:0}
   #sideFoot{margin:0 0 0 auto; padding:0; border:0; flex-direction:row; align-items:center}
-  #sideFoot > .stat, #projection, #quotaBtn, #whoName, #signOut{display:none}
+  #sideFoot > .stat, #meter, #quotaBtn, #whoName, #signOut{display:none}
   #setupBox{flex-basis:100%; order:2}
   #sideNav{flex-basis:100%; order:3; display:flex; gap:4px; overflow-x:auto; padding-bottom:2px}
   .navh{display:none}

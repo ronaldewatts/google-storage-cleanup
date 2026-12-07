@@ -20,7 +20,13 @@
       <div id="who" hidden>
         <div class="whoRow"><img id="avatar" alt="" referrerpolicy="no-referrer"><span id="whoName"></span></div>
         <button class="act" id="quotaBtn">Check my storage</button>
-        <p id="projection"></p>
+        <div id="meter" hidden>
+          <div class="mhead"><span>Google storage</span>
+            <button class="link" id="quotaRefresh" title="Refresh">↻ <span id="quotaAge"></span></button></div>
+          <div class="mbar" role="img" id="mBar"><i id="mKeep"></i><i id="mFrees"></i></div>
+          <div class="mline"><span><b id="mUsed"></b> of <span id="mLimit"></span></span><span id="mPct"></span></div>
+          <p id="projection"></p>
+        </div>
         <button class="link" id="signOut">Sign out</button>
       </div>
     </div>

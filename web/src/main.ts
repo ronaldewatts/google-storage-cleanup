@@ -205,13 +205,19 @@ function updateCounts() {
   $("markSize").textContent = nLeft ? `· ${fmt(real)}` : "";
   $("clearAll").hidden = !nLeft;
 
-  // A byte count means little without knowing what it does to the 15 GB ceiling.
-  const q = quota, proj = $("projection");
-  // The storage button already shows the current total; this line only adds the queue's effect.
-  if (q && real) {
-    const after = q.used - real;
-    proj.innerHTML = `After deleting the queue: <b>${fmt(after)}</b> (${Math.round(100 * after / q.limit)}% full)`;
-  } else proj.textContent = "";
+  // A byte count means little without knowing what it does to the 15 GB ceiling:
+  // the queue's share is drawn hatched at the end of the used part of the bar.
+  const q = quota;
+  if (q) {
+    const pct = (n: number) => Math.min(100, Math.max(0, 100 * n / q.limit));
+    const frees = Math.min(real, q.used);
+    $("mKeep").style.width = pct(q.used - frees) + "%";
+    $("mFrees").style.width = pct(frees) + "%";
+    $("mBar").classList.toggle("high", q.used / q.limit > .9);
+    $("mBar").setAttribute("aria-label", `${Math.round(pct(q.used))}% of storage used`);
+    $("mPct").textContent = `${Math.round(pct(q.used))}%`;
+    $("projection").textContent = frees ? `Deleting the queue frees ${fmt(frees)}` : "";
+  }
   renderNav();
 }
 
@@ -1202,18 +1208,23 @@ function showQuota(q: SavedQuota | null) {
   const btn = $("quotaBtn");
   if (!account) return;
   quota = q ? { email: account.email, used: q.usage, limit: q.limit } : null;
-  btn.textContent = q
-    ? `${fmt(q.usage)} of ${fmt(q.limit)} used (${Math.round(100 * q.usage / q.limit)}%) · ${ago(q.at)}`
-    : (hasConsent(account.email) ? "Refresh storage" : "Check my storage");
-  btn.title = q ? "Click to refresh" : (hasConsent(account.email) ? "" : "First time: Google asks you to allow read access to your storage total");
+  $("meter").hidden = !q; btn.hidden = !!q;
+  if (q) {
+    $("mUsed").textContent = fmt(q.usage); $("mLimit").textContent = fmt(q.limit);
+    $("quotaAge").textContent = ago(q.at);
+  } else {
+    btn.textContent = hasConsent(account.email) ? "Refresh storage" : "Check my storage";
+    btn.title = hasConsent(account.email) ? "" : "First time: Google asks you to allow read access to your storage total";
+  }
   updateCounts();
 }
 
 async function checkQuota(interactive: boolean) {
   if (!account) return;
   const email = account.email, btn = $("quotaBtn");
-  btn.disabled = true;
-  if (interactive) btn.textContent = "Checking…";
+  const ref = $("quotaRefresh");
+  btn.disabled = ref.disabled = true;
+  if (interactive) { btn.textContent = "Checking…"; $("quotaAge").textContent = "checking…"; }
   try {
     const q = await fetchQuota(email, interactive);
     if (account?.email === email) showQuota(q);
@@ -1221,7 +1232,7 @@ async function checkQuota(interactive: boolean) {
     if (account?.email !== email) return;
     showQuota(savedQuota(email));                 // keep the last good reading
     if (!(e instanceof NeedsClick) && interactive) alert(`Couldn't read storage: ${e instanceof Error ? e.message : e}`);
-  } finally { btn.disabled = false; }
+  } finally { btn.disabled = ref.disabled = false; }
 }
 
 function showAccount(a: Account | null) {
@@ -1242,6 +1253,7 @@ function showAccount(a: Account | null) {
 }
 $("signOut").onclick = () => signOut(showAccount);
 $("quotaBtn").onclick = () => checkQuota(true);
+$("quotaRefresh").onclick = () => checkQuota(true);
 { const a = account; account = null; showAccount(a); }   // first paint for a returning user
 if (!CLIENT_ID) $("gsi").innerHTML = `<span class="stat">Sign-in not configured</span>`;
 initSignIn($("gsi"), showAccount).catch(e => ($("gsi").textContent = String(e)));
