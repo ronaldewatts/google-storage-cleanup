@@ -9,33 +9,45 @@
 </head>
 <body>
 <div id="app">
-<!-- Sidebar: setup checklist (until setup is finished), categories, lists, account. -->
+<!-- Sidebar: setup checklist (until setup is finished), categories, lists. -->
 <nav id="side" aria-label="Main">
   <a id="brand" href="#/"><svg width="28" height="28" viewBox="0 0 64 64" aria-hidden="true"><rect x="4" y="4" width="56" height="56" rx="14" fill="#5b9cff"/><path d="M4 49 L21 31 L32 42 L39 35 L60 52 V46 A14 14 0 0 1 46 60 H18 A14 14 0 0 1 4 46 Z" fill="#05080d" opacity=".55"/><path d="M44 9 C45.2 15.6 48.4 18.8 55 20 C48.4 21.2 45.2 24.4 44 31 C42.8 24.4 39.6 21.2 33 20 C39.6 18.8 42.8 15.6 44 9 Z" fill="#ffffff"/><circle cx="25" cy="16" r="2.4" fill="#ffffff" opacity=".85"/></svg>Photo Triage</a>
   <div id="setupBox"></div>
   <div id="sideNav"></div>
-  <div id="sideFoot">
-    <div id="auth">
-      <span id="gsi"></span>
-      <div id="who" hidden>
-        <div class="whoRow"><img id="avatar" alt="" referrerpolicy="no-referrer"><span id="whoName"></span></div>
-        <button class="act" id="quotaBtn">Check my storage</button>
-        <div id="meter" hidden>
-          <div class="mhead"><span>Google storage</span>
-            <button class="link" id="quotaRefresh" title="Refresh">↻ <span id="quotaAge"></span></button></div>
-          <div class="mbar" role="img" id="mBar"><i id="mKeep"></i><i id="mFrees"></i></div>
-          <div class="mline"><span><b id="mUsed"></b> of <span id="mLimit"></span></span><span id="mPct"></span></div>
-          <p id="projection"></p>
-        </div>
-        <button class="link" id="signOut">Sign out</button>
-      </div>
-    </div>
-    <p class="stat"><a href="./privacy.html" target="_blank">Privacy</a>
-      <span id="startOverWrap" hidden> · <button class="link" id="startOver" title="Forget this export and open a different one">Start over</button></span></p>
-  </div>
 </nav>
 
 <main id="page">
+  <!-- Top bar: the account menu (sign-in, storage, sign out) on every page. -->
+  <header id="topbar">
+    <div id="profile">
+      <button id="profileBtn" aria-haspopup="true" aria-expanded="false" aria-controls="profileMenu" title="Account">
+        <span id="profilePct"></span>
+        <img id="profileImg" alt="" referrerpolicy="no-referrer" hidden>
+        <span id="profileIcon" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7z"/></svg></span>
+        <span class="sr" id="profileLabel">Account</span>
+      </button>
+      <div id="profileMenu" role="menu" hidden>
+        <div id="auth">
+          <div id="signedOut"><p class="stat">Sign in to see how full your Google storage is.</p><span id="gsi"></span></div>
+          <div id="who" hidden>
+            <div class="whoRow"><img id="avatar" alt="" referrerpolicy="no-referrer"><span id="whoName"></span></div>
+            <button class="act" id="quotaBtn">Check my storage</button>
+            <div id="meter" hidden>
+              <div class="mhead"><span>Google storage</span>
+                <button class="link" id="quotaRefresh" title="Refresh">↻ <span id="quotaAge"></span></button></div>
+              <div class="mbar" role="img" id="mBar"><i id="mKeep"></i><i id="mFrees"></i></div>
+              <div class="mline"><span><b id="mUsed"></b> of <span id="mLimit"></span></span><span id="mPct"></span></div>
+              <p id="projection"></p>
+            </div>
+            <button class="link" id="signOut">Sign out</button>
+          </div>
+        </div>
+        <p class="stat menuFoot"><a href="./privacy.html" target="_blank">Privacy</a>
+          <span id="startOverWrap" hidden> · <button class="link" id="startOver" title="Forget this export and open a different one">Start over</button></span></p>
+      </div>
+    </div>
+  </header>
   <!-- ---- Setup: three steps, the sidebar checklist links to each ---- -->
   <section class="pg" id="pSetup" hidden>
     <div class="narrow">
@@ -148,6 +160,7 @@
     <div class="wide">
       <div><h1>Overview</h1><p class="lead" id="ovLead"></p></div>
       <div class="card" id="ovStorage"></div>
+      <div class="card" id="ovSmart" hidden></div>
       <div class="status" id="ovUpgrade" hidden>
         <span><b>New: read more from your export</b> — favorites, albums, people, places, where photos came from and
           how often they were viewed. Takes a few seconds; your review is kept.</span>
@@ -174,7 +187,6 @@
         </div>
       </div>
       <div class="card"><h2>Quick wins</h2><div class="wins" id="ovWins"></div></div>
-      </div>
     </div>
   </section>
 

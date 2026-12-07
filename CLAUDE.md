@@ -69,7 +69,8 @@ delete it afterwards so it isn't deployed).
   records over by photo key, so a newer Takeout only analyses new photos.
 - `auth.ts` — GIS sign-in that persists (auto_select/FedCM), token client for
   the quota call; per-account values in localStorage.
-- `main.ts` — the whole UI: a sidebar shell and hash routes so the browser's
+- `main.ts` — the whole UI: a sidebar shell (categories and setup), a top bar
+  with the account menu (sign-in, storage meter, sign out), and hash routes so the browser's
   Back button always works (`#/setup/1-4`, `#/overview`, `#/review/<filter>`, `#/view/<key>`,
   `#/compare/<group>[/<key>]`, `#/delete`). Viewers step with `replaceState`, so
   one Back returns to the grid. Queue ("marked")/deleted/kept/seen state lives

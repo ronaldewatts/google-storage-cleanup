@@ -324,6 +324,7 @@ function renderOverview() {
     <p>(${fmt(sum(old))}) were taken before June 2021 and <b>use no storage</b> — deleting them frees nothing.</p></div>`);
   $("ovWins").innerHTML = wins.join("");
   renderPlan();
+  renderOvSmart();
 }
 
 /** The account's real storage, as in the sidebar meter but with the details spelled out. */
@@ -572,6 +573,10 @@ function updateCounts() {
     $("mBar").classList.toggle("high", q.used / q.limit > .9);
     $("mBar").setAttribute("aria-label", `${Math.round(pct(q.used))}% of storage used`);
     $("mPct").textContent = `${Math.round(pct(q.used))}%`;
+    // The top bar shows the same reading at a glance; the menu has the details.
+    $("profilePct").textContent = `${Math.round(pct(q.used))}%`;
+    $("profilePct").classList.toggle("high", q.used / q.limit > .9);
+    $("profileBtn").title = `${fmt(q.used)} of ${fmt(q.limit)} used`;
     $("projection").textContent = frees ? `Deleting the queue frees ${fmt(frees)}` : "";
   }
   renderNav();
@@ -1296,10 +1301,10 @@ function computeScenes() {
 }
 async function indexSmart() {
   if (indexing || !DATA || !session) return;
-  indexing = true; renderSmart();
+  indexing = true; smartProgress("Starting…", 0); renderSmart();
   const archiveId = session.archiveId;
   try {
-    await ai.loadModel(f => { $("aiText").textContent = `Downloading the model… ${Math.round(f * 100)}%`; $("aiBar").style.width = `${f * 100}%`; });
+    await ai.loadModel(f => smartProgress(`Downloading the model… ${Math.round(f * 100)}%`, f));
     const todo = DATA.items.filter(d => !embeds.has(d.key));
     const total = todo.length, t0 = Date.now();
     for (let i = 0; i < todo.length; i += 8) {
@@ -1310,8 +1315,7 @@ async function indexSmart() {
       batch.forEach((d, k) => embeds.set(d.key, vs[k]));
       await cache.putEmbeds(archiveId, batch.map((d, k) => [d.key, vs[k]]));
       const done = Math.min(total, i + 8), rate = done / ((Date.now() - t0) / 1000), left = Math.round((total - done) / rate);
-      $("aiText").textContent = `Indexing ${done.toLocaleString()} of ${total.toLocaleString()} · about ${Math.floor(left / 60)}m ${left % 60}s left`;
-      $("aiBar").style.width = `${100 * done / total}%`;
+      smartProgress(`Indexing ${done.toLocaleString()} of ${total.toLocaleString()} · about ${Math.floor(left / 60)}m ${left % 60}s left`, done / total);
     }
     computeScenes();
     rendered = ""; renderNav();
@@ -1321,7 +1325,27 @@ async function indexSmart() {
     await tell("Smart matching couldn't start", "The model could not be downloaded or run in this browser. Everything else works as before.");
   } finally { indexing = false; renderSmart(); }
 }
+/** Indexing progress, shown both on setup step 4 and on the Overview. */
+let smartText = "Starting…", smartFrac = 0;
+function smartProgress(text: string, frac: number) {
+  smartText = text; smartFrac = frac;
+  $("aiText").textContent = text; $("aiBar").style.width = `${frac * 100}%`;
+  const t = document.getElementById("ovAiText"), b = document.getElementById("ovAiBar");
+  if (t) t.textContent = text;
+  if (b) b.style.width = `${frac * 100}%`;
+}
+/** The Overview shows smart matching only while it's working, so you can see it happening. */
+function renderOvSmart() {
+  const host = $("ovSmart");
+  host.hidden = !indexing;
+  if (!indexing) { host.innerHTML = ""; return; }
+  host.innerHTML = `<div class="row spread"><h2>Smart matching is indexing your photos</h2><a class="link" href="#/setup/4">Details</a></div>
+    <p class="stat" id="ovAiText">${esc(smartText)}</p>
+    <div class="bar big"><i id="ovAiBar" style="width:${smartFrac * 100}%"></i></div>
+    <p class="stat">You can keep reviewing. If the tab closes, it continues where it stopped next time.</p>`;
+}
 function renderSmart() {
+  renderOvSmart();
   const on = smartOn();
   $("aiOff").hidden = on;
   $("aiRun").hidden = !indexing;
@@ -1890,6 +1914,7 @@ function showQuota(q: SavedQuota | null) {
   if (!account) return;
   quota = q ? { email: account.email, used: q.usage, limit: q.limit, driveTrash: q.driveTrash ?? 0 } : null;
   $("meter").hidden = !q; btn.hidden = !!q;
+  if (!q) $("profilePct").textContent = "";
   if (q) {
     $("mUsed").textContent = fmt(q.usage); $("mLimit").textContent = fmt(q.limit);
     $("quotaAge").textContent = ago(q.at);
@@ -1919,9 +1944,13 @@ async function checkQuota(interactive: boolean) {
 function showAccount(a: Account | null) {
   const changed = a?.email !== account?.email;
   account = a;
-  $("gsi").hidden = !!a; $("who").hidden = !a; $("acctRow").hidden = !!a;
+  $("signedOut").hidden = !!a; $("who").hidden = !a; $("acctRow").hidden = !!a;
+  $("profileImg").hidden = !a?.picture; $("profileIcon").hidden = !!a?.picture;
+  $("profileLabel").textContent = a ? `Account: ${a.email}` : "Sign in";
+  if (a?.picture) $("profileImg").src = a.picture;
+  if (!a) { $("profilePct").textContent = ""; $("profileBtn").title = "Sign in"; }
   setTakeoutLinks(a?.email ?? ($("acct").validity.valid ? $("acct").value : ""));
-  if (a) { $("avatar").src = a.picture; $("whoName").textContent = a.email; }
+  if (a) { $("avatar").hidden = !a.picture; if (a.picture) $("avatar").src = a.picture; $("whoName").textContent = a.email; }
   if (changed) {
     quota = null;
     if (DATA) { hydrate(); rendered = ""; if (booted) route(); }
@@ -1932,7 +1961,17 @@ function showAccount(a: Account | null) {
     updateCounts();
   }
 }
-$("signOut").onclick = () => signOut(showAccount);
+$("signOut").onclick = () => { closeProfile(); signOut(showAccount); };
+
+// ---- account menu (top right) -------------------------------------------------------
+const profileOpen = () => !$("profileMenu").hidden;
+function closeProfile() { $("profileMenu").hidden = true; $("profileBtn").setAttribute("aria-expanded", "false"); }
+$("profileBtn").onclick = () => {
+  const open = !profileOpen();
+  $("profileMenu").hidden = !open; $("profileBtn").setAttribute("aria-expanded", String(open));
+};
+document.addEventListener("click", e => { if (profileOpen() && !(e.target as HTMLElement).closest("#profile")) closeProfile(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && profileOpen()) { e.stopPropagation(); closeProfile(); $("profileBtn").focus(); } }, true);
 $("quotaBtn").onclick = () => checkQuota(true);
 $("quotaRefresh").onclick = () => checkQuota(true);
 { const a = account; account = null; showAccount(a); }   // first paint for a returning user
