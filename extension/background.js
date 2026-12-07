@@ -135,8 +135,19 @@ async function trashHere(id, dryRun) {
   // 30 days to restore items in trash", Cancel / "Got it, continue"). The user
   // chose to have the extension accept it. Afterwards Google may show the usual
   // confirm, trash the item directly, or need the trash button pressed again.
-  let noticeAt = 0, repressed = false;
+  let noticeAt = 0, repressed = false, stackChosen = false;
   const next = await waitFor(() => {
+    // A photo stack (burst/similar shots grouped by Google) opens a menu instead:
+    // "All N photos" / "Current photo only". Only the queued photo is ever
+    // trashed, so pick "Current photo only" (which trashes it with no further
+    // confirm); if that choice isn't there, stop rather than take the stack.
+    if (!stackChosen) for (const m of document.querySelectorAll('[role="menu"]')) {
+      if (!visible(m)) continue;
+      const items = [...m.querySelectorAll('[role="menuitem"]')].filter(visible);
+      const only = items.find(i => /current (photo|video|item) only|this (photo|video|item) only/i.test(label(i)));
+      if (only) { only.click(); stackChosen = true; return null; }
+      if (items.some(i => /^\s*all \d+/i.test(label(i)))) return "stack";
+    }
     for (const d of dialogs()) {
       const b = [...d.querySelectorAll('button, [role="button"]')].find(isConfirm);
       if (b) return b;
@@ -153,7 +164,10 @@ async function trashHere(id, dryRun) {
     }
     return [...document.querySelectorAll('button, [role="button"]')].find(isConfirm) || null;
   }, 15000);
-  if (!next) return { status: "failed", reason: noticeAt
+  if (next === "stack") return { status: "failed", reason: "part of a photo stack and Google offered no \"Current photo only\" choice" };
+  if (!next) return { status: "failed", reason: stackChosen
+    ? "chose \"Current photo only\" but the photo did not move to Trash"
+    : noticeAt
     ? "accepted Google's Trash notice, but no confirmation followed"
     : "no confirmation dialog appeared" };
   if (next !== "gone") next.click();
